@@ -1,7 +1,7 @@
 /* P16（claude 交付）算力对比面板 —— 让每个 agent 的真实算力看得见。
    数据源两级：
      GET /api/health（P13 已有）→ 模型 / 中位耗时 p50_ms / 累计 token / 颜色
-     GET /api/bench   （pi 接，当前 404）→ 吞吐 tok/s / 上下文
+     GET /api/bench → 吞吐 tok/s / 上下文，过期时后端会启动探测
    两个接口都降级：拿不到就占位"未就绪"，绝不影响页面其余部分。
    关键洞察（pi 实测）写死在面板底部：四个模型答题能力接近，差在推理档位。
    自包含：挂载点自己找（p1-config 面板之后），样式内嵌，零依赖。 */
@@ -60,7 +60,7 @@
   let panel = null, body = null, arrow = null, opened = true;
   let healthData = null;   // 最近一次 /api/health
   let benchData = null;    // 最近一次 /api/bench（没就绪为 null）
-  let healthErr = null, benchErr = null;
+  let healthErr = null;
 
   function mount() {
     if (document.getElementById('p16-perf')) return;
@@ -82,6 +82,7 @@
       opened = !opened;
       body.style.display = opened ? '' : 'none';
       arrow.textContent = opened ? '▾' : '▸';
+      if (opened) refresh.ifVisible();
     });
     if (anchor.nextElementSibling) aside.insertBefore(panel, anchor.nextElementSibling);
     else aside.appendChild(panel);
@@ -128,28 +129,33 @@
       <div class="p16-insight">💡 四个模型答题能力接近（都答对了 13/27 这类难题），但耗时差 10 倍——<b>差在推理档位，不在模型本身</b>。</div>`;
   }
 
-  async function refresh() {
+  const refresh = window.panelPoll({
+    tab: 'perf', every: 30000, visible: () => panel && opened,
+  }, async signal => {
     try {
-      const r = await fetch('/api/health', { cache: 'no-store' });
+      const r = await fetch('/api/health', { cache: 'no-store', signal });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       healthData = await r.json();
+      if (!Array.isArray(healthData.agents)) throw new Error('缺少 agent 数据');
       healthErr = null;
     } catch (e) {
+      healthData = null;
       healthErr = e && e.message ? e.message : String(e);
+      render();
+      return;
     }
+    // 健康请求尚未返回时用户可能已离开，避免误触发后台基准探测。
+    if (!opened || document.hidden || (window.P17Shell && !window.P17Shell.isVisible('perf'))) return;
     try {
-      const r = await fetch('/api/bench', { cache: 'no-store' });
+      const r = await fetch('/api/bench', { cache: 'no-store', signal });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       benchData = await r.json();
-      benchErr = null;
+      if (!Array.isArray(benchData) && !Array.isArray(benchData.rows)) benchData = null;
     } catch (e) {
       benchData = null;
-      benchErr = e && e.message ? e.message : String(e);
     }
     render();
-  }
+  });
 
   mount();
-  refresh();
-  setInterval(refresh, 30000);
 })();

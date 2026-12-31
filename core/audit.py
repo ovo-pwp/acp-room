@@ -11,14 +11,41 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from core.gui_log import log
+
+
+class _Stats:
+    """全量统计与筛选分开，侧栏只显示最近几条，计数仍覆盖整份日志。"""
+
+    def __init__(self) -> None:
+        self.total = self.errors = 0
+        self.by_agent = Counter()
+        self.by_decision = Counter()
+
+    def add(self, row: dict) -> None:
+        self.total += 1
+        if row.get("status") == "error":
+            self.errors += 1
+        self.by_agent[row.get("agent", "unknown")] += 1
+        self.by_decision[row.get("decision", "unknown")] += 1
+
+    def as_dict(self) -> dict:
+        return {
+            "total": self.total,
+            "by_agent": dict(self.by_agent),
+            "by_decision": dict(self.by_decision),
+            "errors": self.errors,
+        }
 
 
 class _WriteResult:
@@ -36,8 +63,7 @@ class Audit:
         self.path = self.dir / "audit.jsonl"
         self._lock = threading.Lock()
         self._seq: int | None = None
-        self._pid_agent: dict[str, str] = {}
-        self._pid_turn: dict[str, int] = {}
+        self._pending_permissions: dict[str, tuple[str, int]] = {}
 
     def write(self, **fields: Any) -> _WriteResult:
         """写一条审计记录。异步 await 或同步调用都可以，失败永不抛。"""
@@ -48,20 +74,33 @@ class Audit:
         return _WriteResult()
 
     def _append(self, fields: dict[str, Any]) -> None:
-        row = self._normalize(fields)
         with self._lock:
+            # 决定的归属和落盘顺序一致，不能在拿锁前读到另一线程的半条申请。
+            row = self._normalize(fields)
             seq = self._seq if self._seq is not None else self._last_seq() + 1
             row["seq"] = seq
             self.path.parent.mkdir(parents=True, exist_ok=True)
             line = json.dumps(row, ensure_ascii=False)
-            with open(self.path, "a", encoding="utf-8", newline="\n") as fh:
-                fh.write(line + "\n")
+            with open(self.path, "a+b") as fh:
+                # 进程中断可能留下没有换行符的末条，别把重启后的第一条拼到它后面。
+                if self._seq is None and fh.tell():
+                    fh.seek(-1, os.SEEK_END)
+                    if fh.read(1) != b"\n":
+                        line = "\n" + line
+                fh.write((line + "\n").encode("utf-8"))
                 fh.flush()
                 try:
                     os.fsync(fh.fileno())
                 except OSError:
                     pass
             self._seq = seq + 1
+
+            # 只在成功写入后登记，避免失败的申请覆盖原有归属。
+            pid = fields.get("pid")
+            if pid and row["event"] == "permission" and row["status"] == "pending":
+                self._pending_permissions[pid] = (row["agent"], row["turn_seq"])
+            elif pid and row["event"] in ("decision", "permission"):
+                self._pending_permissions.pop(pid, None)
 
     def _normalize(self, fields: dict[str, Any]) -> dict[str, Any]:
         fields = dict(fields)
@@ -73,14 +112,9 @@ class Audit:
         turn_seq = fields.get("turn_seq")
 
         if pid:
-            agent = agent or self._pid_agent.get(pid, "unknown")
-            turn_seq = turn_seq if turn_seq is not None else self._pid_turn.get(pid, 0)
-
-        if event == "permission" and pid:
-            if agent:
-                self._pid_agent[pid] = str(agent)
-            if turn_seq is not None:
-                self._pid_turn[pid] = int(turn_seq)
+            owner, turn = self._pending_permissions.get(pid, ("unknown", 0))
+            agent = agent or owner
+            turn_seq = turn_seq if turn_seq is not None else turn
 
         if user_option is not None:
             decision = "user_denied" if user_option == "__cancel__" else "user_allowed"
@@ -116,23 +150,67 @@ class Audit:
             "session": str(fields.get("session") or ""),
         }
 
-    def _last_seq(self) -> int:
-        if not self.path.exists():
-            return 0
-        last = 0
+    def _iter_rows(self) -> Iterator[dict]:
         try:
-            with open(self.path, "r", encoding="utf-8") as fh:
+            with open(self.path, "rb") as fh:
                 for line in fh:
-                    line = line.strip()
-                    if not line:
+                    if not line.strip():
                         continue
                     try:
-                        last = max(last, int(json.loads(line).get("seq", 0)))
-                    except (json.JSONDecodeError, TypeError, ValueError):
+                        # 按行解码，断电截断的多字节字符只影响它所在的那条。
+                        row = json.loads(line.decode("utf-8"))
+                    except ValueError:  # 包括 JSONDecodeError 和 UnicodeDecodeError
                         continue
-        except OSError:
-            return last
+                    if not isinstance(row, dict):
+                        continue
+                    # 单个字段损坏仍保留这条记录，避免统计键不可哈希或接口拒绝非有限数。
+                    for key in ("agent", "decision"):
+                        if key in row and not isinstance(row[key], str):
+                            row[key] = "unknown"
+                    ts = row.get("ts")
+                    if isinstance(ts, float) and not math.isfinite(ts):
+                        row["ts"] = None
+                    yield row
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            log(f"[audit] read failed: {exc}")
+
+    def _last_seq(self) -> int:
+        last = 0
+        for row in self._iter_rows():
+            try:
+                last = max(last, int(row.get("seq", 0)))
+            except (TypeError, ValueError, OverflowError):
+                continue
         return last
+
+    def _recent(
+        self,
+        limit: int,
+        agent: str | None,
+        event: str | None,
+        since: float | None,
+        stats: _Stats | None = None,
+    ) -> list[dict]:
+        # 不按行数预分配，也不保留被过滤掉的记录。
+        rows = deque(maxlen=max(0, min(limit, sys.maxsize)))
+        since_ts = float(since) if since is not None else None
+        for row in self._iter_rows():
+            if stats is not None:
+                stats.add(row)
+            if agent is not None and row.get("agent") != agent:
+                continue
+            if event is not None and row.get("event") != event:
+                continue
+            if since_ts is not None:
+                try:
+                    if not (float(row.get("ts", 0)) >= since_ts):
+                        continue
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            rows.append(row)
+        return list(rows)
 
     def query(
         self,
@@ -141,45 +219,55 @@ class Audit:
         event: str | None = None,
         since: float | None = None,
     ) -> list[dict]:
-        rows = self._read()
-        if agent is not None:
-            rows = [r for r in rows if r.get("agent") == agent]
-        if event is not None:
-            rows = [r for r in rows if r.get("event") == event]
-        if since is not None:
-            since_ts = float(since)
-            rows = [r for r in rows if float(r.get("ts", 0)) >= since_ts]
         if limit <= 0:
             return []
-        return rows[-limit:]
+        return self._recent(limit, agent, event, since)
+
+    def query_with_stats(
+        self,
+        limit: int = 200,
+        agent: str | None = None,
+        event: str | None = None,
+        since: float | None = None,
+    ) -> tuple[list[dict], dict]:
+        """一次扫描同时取得最近的匹配记录和全局统计。"""
+        stats = _Stats()
+        rows = self._recent(limit, agent, event, since, stats)
+        return rows, stats.as_dict()
 
     def stats(self) -> dict:
-        rows = self._read()
-        return {
-            "total": len(rows),
-            "by_agent": dict(Counter(r.get("agent", "unknown") for r in rows)),
-            "by_decision": dict(Counter(r.get("decision", "unknown") for r in rows)),
-            "errors": sum(1 for r in rows if r.get("status") == "error"),
-        }
+        stats = _Stats()
+        for row in self._iter_rows():
+            stats.add(row)
+        return stats.as_dict()
 
     def export_md(self, title: str = "审计日志") -> Path:
-        rows = self._read()
-        stats = self.stats()
+        counts = _Stats()
+        body = []
+        for row in self._iter_rows():
+            counts.add(row)
+            ts = row.get("ts")
+            try:
+                # localtime(None) 会显示导出时刻，不能用它冒充事件时间。
+                when = ("时间未知" if ts is None else
+                        time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)))
+            except (TypeError, ValueError, OverflowError, OSError):
+                when = "时间未知"
+            body.append(
+                f"## {row.get('seq')} · {when} · {row.get('agent')} · "
+                f"{row.get('event')} · {row.get('decision')}"
+            )
+            body.append("")
+            body.append(json.dumps(row, ensure_ascii=False, indent=2))
+            body.append("")
+        stats = counts.as_dict()
         lines = [f"# {title}", ""]
         lines.append(f"- 条数：{stats['total']}")
         lines.append(f"- 按 agent：{json.dumps(stats['by_agent'], ensure_ascii=False)}")
         lines.append(f"- 按 decision：{json.dumps(stats['by_decision'], ensure_ascii=False)}")
         lines.append(f"- 错误：{stats['errors']}")
         lines.append("")
-        for row in rows:
-            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row.get("ts", 0)))
-            lines.append(
-                f"## {row.get('seq')} · {when} · {row.get('agent')} · "
-                f"{row.get('event')} · {row.get('decision')}"
-            )
-            lines.append("")
-            lines.append(json.dumps(row, ensure_ascii=False, indent=2))
-            lines.append("")
+        lines.extend(body)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         out = self.path.with_name("audit.md")
         out.write_text("\n".join(lines), encoding="utf-8")
@@ -187,22 +275,3 @@ class Audit:
 
     def close(self) -> None:
         pass
-
-    def _read(self) -> list[dict]:
-        if not self.path.exists():
-            return []
-        rows: list[dict] = []
-        try:
-            with open(self.path, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rows.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        continue
-        except OSError as exc:
-            log(f"[audit] read failed: {exc}")
-            return rows
-        return rows

@@ -1,5 +1,5 @@
 /* P7（claude 交付）活动/审计侧栏 —— 抄 OpenBot 的 activity 流。
-   - GET /api/audit?limit=20 每 5 秒轮询，最近 20 条倒序展示
+   - 活动栏、工具卡或待审批可见时每 5 秒轮询，最近 20 条倒序展示
    - 降级：接口 404 / 网络错误 / enabled=false 一律显示占位，绝不许白屏
    - 同时把审计行喂给 window.p7Audit 供 p7-cards.js 显示 decision（P6 数据）
    自包含：面板 DOM 自己建（index.html 只加 script 标签），CSS 自己注入。 */
@@ -74,7 +74,10 @@
     try { localStorage.setItem('p7-audit-open', on ? '0' : '1'); } catch { /* ignore */ }
   }
   panel.querySelector('.p7-aud-close').addEventListener('click', () => setCollapsed(true));
-  tab.addEventListener('click', () => setCollapsed(false));
+  tab.addEventListener('click', () => {
+    setCollapsed(false);
+    refresh.ifVisible();
+  });
   // 没有存过偏好时默认收起：健康的 p13 面板已经把审计信息收进去了，
   // 两块都摊开会把正文挤到 150px 宽（见 style.css 的 rail 规则）
   let collapsed0 = true;
@@ -150,12 +153,18 @@
     body.innerHTML = html;
   }
 
-  async function refresh() {
+  // 收起侧栏仍需为正在显示的工具卡和审批提供策略。
+  const refresh = window.panelPoll({
+    every: POLL_MS,
+    visible: () => !panel.classList.contains('p7-collapsed') ||
+      document.querySelector('#log span.tool, .p9-approval:not(.p9-result), #perm.show'),
+  }, async signal => {
     let data;
     try {
-      const r = await fetch(`/api/audit?limit=${LIMIT}`, { cache: 'no-store' });
+      const r = await fetch(`/api/audit?limit=${LIMIT}`, { cache: 'no-store', signal });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       data = await r.json();
+      if (data?.enabled && !Array.isArray(data.rows)) throw new Error('审计记录格式异常');
     } catch (e) {
       // 降级路径 1：接口没了（404/断网/后端未重启）——占位，不崩
       body.innerHTML = placeholder('审计不可用',
@@ -169,10 +178,7 @@
       return;
     }
     p7Audit.update(data.rows || []);
-    renderRows(data);
+    if (!panel.classList.contains('p7-collapsed')) renderRows(data);
     document.dispatchEvent(new CustomEvent('p7:audit'));  // 通知工具卡片刷新 decision
-  }
-
-  refresh();
-  setInterval(refresh, POLL_MS);
+  });
 })();

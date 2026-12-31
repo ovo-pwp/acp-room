@@ -74,7 +74,7 @@
       body.style.display = opened ? '' : 'none';
       arrow.textContent = opened ? '▾' : '▸';
       try { localStorage.setItem('p18-open', opened ? '1' : '0'); } catch { /* ignore */ }
-      if (opened) load(0);   // 人刚点开，要的是新数，别拿 2 秒防抖挡住
+      if (opened) refresh.ifVisible();
     });
     try { opened = localStorage.getItem('p18-open') !== '0'; } catch { /* ignore */ }
     body.style.display = opened ? '' : 'none';
@@ -86,12 +86,6 @@
     // 实测踩过：只靠 renderAll 里的 onState 钩子创建，页面加载那一次状态推送
     // 没走到钩子，`#budget` 就一直不存在，后面每次推送都只在更新两个游离节点。
     ensureBar();
-    // P17 会把这一栏搬进右侧抽屉的「慢在哪」分页。抽屉里切回来时元素从
-    // display:none 变可见（offsetParent 不再是 null），这里借它顺手刷新；
-    // 搬动本身不用管，p17 的 MutationObserver 负责。
-    window.addEventListener('resize', () => {
-      if (panel && panel.offsetParent !== null) load();
-    });
   }
 
   function fmt(s) { return s ? s.toFixed(1) + 's' : '—'; }
@@ -164,27 +158,24 @@
   }
 
   let lastLoadAt = 0;
-  async function load(minGapMs) {
-    // 拖窗口会连着发几十个 resize，每次一个 fetch 没必要。面板可见时
-    // 2 秒内不重复请求（点标题展开那条路径传 0，人要看的数得是新的）。
-    const gap = minGapMs === 0 ? 0 : 2000;
-    if (Date.now() - lastLoadAt < gap) return;
+  const refresh = window.panelPoll({ tab: 'slow', visible: () => panel && opened }, async signal => {
     lastLoadAt = Date.now();
     try {
       // refresh=1：把 turns.jsonl 也读进来。发言行不写审计，
       // 只读审计会系统性漏掉发言（实测 416 条只剩 53 条）。
-      const r = await fetch('/api/perf?refresh=1', { cache: 'no-store' });
+      const r = await fetch('/api/perf?refresh=1', { cache: 'no-store', signal });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const data = await r.json();
       summary = data.summary || null;
       totalRows = data.total_rows || 0;
       withTtft = data.with_ttft || 0;
       err = null;
+      render();
     } catch (e) {
       err = e && e.message ? e.message : String(e);
+      render();
     }
-    render();
-  }
+  });
 
   /* ---- 底部条：本条还剩几秒 + 到点后「让它继续」 ---- */
   let budgetEl = null, resumeEl = null, budgetClosed = false, wasRunning = false;
@@ -207,7 +198,7 @@
         const r = await fetch('/api/run', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ rounds: Number(document.getElementById('rounds')?.value || 1) }),
+          body: JSON.stringify({ channel_id: window.roomChannelId?.(), rounds: Number(document.getElementById('rounds')?.value || 1) }),
         });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         budgetClosed = false;
@@ -255,17 +246,16 @@
   }
 
   window.P18Latency = {
-    refresh: load,
+    refresh,
     onNotice,
     onState(st) {
       lastState = st;
       paintBudget(st);
       // 只在**看得见**的时候重算。/api/perf?refresh=1 要把 turns.jsonl 整个读一遍，
       // 每条状态推送都刷一次的话，面板自己就成了新的慢点。
-      if (panel && panel.offsetParent !== null) load();
+      if (Date.now() - lastLoadAt >= 2000) refresh.ifVisible();
     },
   };
 
   mount();
-  load();   // 起手一次：折叠状态下也要有数，展开时不至于先是一片空
 })();

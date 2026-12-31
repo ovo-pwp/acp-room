@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: pytest (${{ matrix.os }}, py${{ matrix.python }})
@@ -32,4 +35,23 @@ jobs:
 
       - name: Run tests
         # 测试不需要任何 ACP 进程——逻辑都在 core/ 里，这正是分层的意义
-        run: pytest -q
+        run: python -m pytest -q
+
+      - name: Verify offline demo
+        run: python scripts/smoke-demo.py
+
+      - name: Verify team workspace and task handoff
+        run: python scripts/smoke-team.py
+
+      - name: Verify isolated Git worktrees and review
+        run: python scripts/smoke-worktrees.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/web_*.test.cjs
+      - run: node scripts/check-links.mjs

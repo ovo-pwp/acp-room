@@ -31,6 +31,8 @@ ALLOWED = {
 # 纯函数模块：必须能完全脱离宿主。
 # 这些是「想验证就必须起 4 个 ACP 进程」被消除掉的那部分。
 PURE = [
+    "worktrees.py",  # 仅通过 git CLI 操作本地工作树，不依赖 ACP 传输
+    "jobs.py",  # 分工、结果与交接，通过房间接口调度，无传输依赖
     "arbitration.py",
     "attachments.py",
     "context.py",
@@ -46,6 +48,10 @@ PURE = [
     "persona.py",        # 身份与人格：纯字符串拼接，零依赖
     "model_probe.py",    # 模型探活：只依赖 httpx + core.gui_log（不发 ACP 请求）
     "turntaking.py",     # 发言顺序：纯函数，零依赖
+    "counts.py",         # 次数预算（请求/叫醒/执行）：只有 dataclass，零依赖
+    "channels.py",       # 房间框架：把"一间房"解析成一个值对象，只有 stdlib
+    "engines.py",        # 引擎健康度与能力探测：纯数据 + 时钟从外面传，不起进程
+    "orchestrate.py",    # 编排准入 + 事件对账：纯判决，不碰 room / ACP
     "memory.py",         # 房间记忆：只有文件 IO，不碰 room / ACP
     "agent_memory.py",   # 推进 agent 自己的记忆文件：只有 stdlib 文件 IO，落点各家不同
     "reply_guard.py",    # 回复守卫：判一条输出是不是"真的在说话"，纯正则 + json

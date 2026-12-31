@@ -76,18 +76,37 @@
     return e;
   }
 
-  async function refresh() {
+  function editing() {
+    return section.querySelector('input:focus, select:focus, :disabled, .p1-dd:not(:empty)');
+  }
+
+  const refresh = window.panelPoll({
+    tab: 'cfg', every: 30000, visible: () => section && !editing(),
+  }, async signal => {
     try {
-      const r = await fetch(API);
+      const r = await fetch(API, { cache: 'no-store', signal });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      opts = await r.json();
+      const data = await r.json();
+      if (editing()) return;   // 等响应时可能已经开始输入或提交
+      opts = data;
       render();
     } catch (e) {
-      if (section) {
+      if (section && !editing()) {
         section.querySelector('.p1-list').innerHTML =
           '<div class="p1-err">/api/options 不可用：' + esc(e.message) + '（后端没起？）</div>';
       }
     }
+  });
+
+  async function setOption(agent, configId, value) {
+    const r = await fetch(API, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({agent, configId, value}),
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.ok || !j.entry) throw new Error(j?.error || 'HTTP ' + r.status);
+    return j;
   }
 
   function render() {
@@ -219,12 +238,7 @@
       info.style.color = '';
       let j = {};
       try {
-        const r = await fetch(API, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({agent: aid, configId: entry.id, value: v})
-        });
-        j = await r.json().catch(() => ({}));
+        j = await setOption(aid, entry.id, v);
       } catch (e) {
         info.textContent = '切换失败：' + e.message;
         info.style.color = 'var(--err)';
@@ -232,11 +246,6 @@
         return;
       }
       input.disabled = false;
-      if (!j.ok || !j.entry) {
-        info.textContent = '切换失败：' + (j.error || 'HTTP ' + r.status);
-        info.style.color = 'var(--err)';
-        return;
-      }
       // 立即反映，不等下一轮：用返回的 currentValue 更新界面与本地快照
       const actual = j.entry.currentValue;
       setCur(actual);
@@ -277,7 +286,6 @@
       else if (ev.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); redrawSel(); }
       else if (ev.key === 'Escape') close();
     });
-    document.addEventListener('click', ev => { if (!box.contains(ev.target)) close(); });
 
     // ---- P16：批量检测（/api/models/probe，P14 接；没就绪只提示不阻塞）----
     const bar = el('div', 'p1-probe-bar');
@@ -350,28 +358,16 @@
     const st = el('span', 'p1-opt-st', '');
     sel.addEventListener('change', async () => {
       sel.disabled = true;
-      let j = {};
       try {
-        const r = await fetch(API, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({agent: aid, configId: o.id, value: sel.value})
-        });
-        j = await r.json().catch(() => ({}));
-      } catch (e) {
-        st.textContent = '失败：' + e.message;
-        st.style.color = 'var(--err)';
-        sel.disabled = false;
-        return;
-      }
-      sel.disabled = false;
-      if (j.ok && j.entry) {
+        const j = await setOption(aid, o.id, sel.value);
         o.currentValue = j.entry.currentValue;
         st.textContent = '→ ' + j.entry.currentValue + (j.entry.verified ? ' ✓' : '（未确认）');
         st.style.color = j.entry.verified ? 'var(--ok)' : 'var(--err)';
-      } else {
-        st.textContent = '失败：' + (j.error || 'HTTP ' + r.status);
+      } catch (e) {
+        st.textContent = '失败：' + e.message;
         st.style.color = 'var(--err)';
+      } finally {
+        sel.disabled = false;
       }
     });
     wrap.appendChild(sel);
@@ -452,13 +448,18 @@
       '<div class="p1-list"></div>';
     agentsEl.parentElement.insertBefore(section, agentsEl.nextElementSibling);
     section.querySelector('.p1-refresh').addEventListener('click', refresh);
+    // 只注册一次。每次重新建搜索框都监听 document 会一直保留旧的模型列表。
+    document.addEventListener('click', ev => {
+      section.querySelectorAll('.p1-dd:not(:empty)').forEach(dd => {
+        if (!dd.parentElement.contains(ev.target)) dd.innerHTML = '';
+      });
+    });
     injectStyle();
   }
 
   function boot() {
     mount();
-    refresh();
-    setInterval(refresh, 30000);   // 别的窗口/进程改过配置也能看到
+    refresh.ifVisible();
   }
 
   if (document.readyState === 'loading') {
@@ -470,17 +471,36 @@
   // G4：侧栏点模型名 → 直接展开这个 agent 的卡片并把光标放进搜索框。
   // 否则换一次模型要点四下（开抽屉 → 配置标签 → 卡片 → 输入框），
   // 而这是这个页面上最高频的一个操作。
+  let pendingAgent = null;
+  function wantsFocus(aid) {
+    return pendingAgent === aid && (!window.P17Shell || window.P17Shell.isVisible('cfg'));
+  }
+
   function openFor(aid) {
     if (!section) return false;
-    const block = section.querySelector('.p1-agent[data-aid="' + aid + '"]');
-    if (!block) { refresh(); return false; }   // 快照还没到，先补拉一次
+    if (window.P17Shell && !window.P17Shell.isVisible('cfg')) window.P17Shell.openPanel('cfg');
+    pendingAgent = aid;
+    if (focusAgent(aid)) return true;
+    // 首次点击时抽屉刚开始拉取配置。共用这次请求，返回后定位最后一次点击的人。
+    refresh().then(() => { if (wantsFocus(aid)) focusAgent(aid); });
+    return false;
+  }
+
+  function focusAgent(aid) {
+    const block = [...section.querySelectorAll('.p1-agent')].find(b => b.dataset.aid === aid);
+    if (!block) return false;
     const head = block.querySelector('.p1-head');
     const body = block.querySelector('.p1-body');
     if (head && body && body.style.display === 'none') head.click();
     const input = block.querySelector('.p1-pick input');
     if (input) {
       // 抽屉刚展开时宽度还是 0，focus 要等一帧
-      setTimeout(() => { input.focus(); input.select(); }, 0);
+      setTimeout(() => {
+        if (!wantsFocus(aid)) return;
+        if (!section.contains(input)) return focusAgent(aid); // 收到新快照，输入框已重建
+        input.focus();
+        input.select();
+      }, 0);
     }
     block.scrollIntoView({block: 'nearest'});
     return true;

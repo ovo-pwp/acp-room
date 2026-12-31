@@ -1,10 +1,12 @@
 """ACP (Agent Client Protocol) 客户端 —— 把一个命令行 agent 变成平台里的一个成员。
 
-它做的事只有四件：
+它做的事只有五件：
 1. spawn 一个 ACP server 子进程（stdio JSON-RPC 2.0）
 2. initialize → session/new 建立会话
 3. session/prompt 发一轮话，同时把 session/update 的流式事件转成回调
 4. 应答 agent 反向发来的请求（申请权限等），否则 agent 会卡死
+5. 盯两个正交的上限：单轮最多花多久（绝对上限），以及连续多久没动静算卡死
+   （活动基）。见 `request()` / `_await_idle()`。
 
 协议文档 / schema: https://agentclientprotocol.com  （vendor/../schema/v1/schema.json）
 
@@ -22,6 +24,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -57,10 +60,29 @@ class AgentConfig:
     role: str = ""                   # 完整角色描述（第二人称，写给 agent 自己看）
     tag: str = ""                    # 一行短标签（写给别人看的名册里）
     style: str = ""                  # 说话方式
+    # 活动基静默上限（秒）：连续这么久没有任何 session/update 就判卡死。
+    # 0 = 不设，只靠 turn_timeout 那个绝对上限。和绝对上限是两种病，必须分开：
+    # 一直在吐字的慢轮次不该被掐，一个字都不吐的挂死轮次不该等到绝对上限才被发现。
+    idle_timeout: int = 0
 
 
 class AcpError(RuntimeError):
     pass
+
+
+class AcpStalled(AcpError):
+    """活动基看门狗掐掉的轮次（连续 N 秒没有任何 session/update）。
+
+    单独一个类型是因为处置不一样：绝对上限到点说明「它想得久/话多」，
+    静默到点说明「它压根没在跑」。房间给两者的文案和留痕不同，
+    混成一个 AcpError 就只能全写成「ACP 错误」，改不动方向。
+    """
+
+    def __init__(self, agent_id: str, silent: float, idle: float) -> None:
+        self.agent_id = agent_id
+        self.silent = max(0, int(silent))     # 实际静默了多久
+        self.idle = int(idle)                 # 配置里的静默上限
+        super().__init__(f"{agent_id} 静默 {self.silent}s（上限 {self.idle}s），判定卡死")
 
 
 class AcpAgent:
@@ -71,8 +93,10 @@ class AcpAgent:
         cfg: AgentConfig,
         on_update: Callable[[dict], Awaitable[None]],
         on_permission: Callable[[dict], Awaitable[dict]],
+        *, workspace: bool = False,
     ) -> None:
         self.cfg = cfg
+        self.workspace = workspace
         self.on_update = on_update
         self.on_permission = on_permission
         self.proc: asyncio.subprocess.Process | None = None
@@ -90,21 +114,45 @@ class AcpAgent:
         self.replayed_updates = 0
         self._nid = 0
         self._pending: dict[int, asyncio.Future] = {}
+        self._callbacks: set[asyncio.Task] = set()
+        self._start_lock = asyncio.Lock()
         self._reader_task: asyncio.Task | None = None
         self._stderr_task: asyncio.Task | None = None
         self.stderr_tail: list[str] = []
         self.alive = False
         self.busy = False
         self.lock = asyncio.Lock()   # 同一 agent 同时只能跑一轮
+        # 最近一次「它还在动」的时刻（monotonic）。session/update 和反向请求都算：
+        # 反向请求说明它活着、只是在等人批准，那种情况不该被静默看门狗掐掉。
+        # 初值必须是「现在」而不是 0：0 会让第一次检查算出「静默了 6 小时」，
+        # 于是每一轮一进来就被判卡死（实测踩过，症状是随机 AcpStalled）。
+        self.last_progress = time.monotonic()
 
     # ---------- 进程与协议 ----------
 
     async def start(self) -> dict:
-        if self.alive:
-            return self.info
-        cmd = resolve_cmd(self.cfg.cmd)
+        # 页面刚打开就发言时，预热和 prompt 可能同时进来。进程与会话必须只建一次。
+        async with self._start_lock:
+            if self.alive:
+                return self.info
+            try:
+                return await self._start()
+            except (Exception, asyncio.CancelledError):
+                await self.stop()
+                raise
+
+    def _environment(self) -> dict:
         env = {**os.environ, **self.cfg.env, "PYTHONIOENCODING": "utf-8"}
-        log(f"[{self.cfg.id}] spawn: {' '.join(cmd)} (cwd={self.cfg.cwd})")
+        if self.workspace:
+            # 禁止继承主仓库的 Git 目录、索引等覆盖项，保留客户端登录所需的普通环境。
+            env = {k: v for k, v in env.items() if not k.upper().startswith("GIT_")}
+            env["PWD"] = self.cfg.cwd
+        return env
+
+    async def _start(self) -> dict:
+        cmd = resolve_cmd(self.cfg.cmd)
+        env = self._environment()
+        log(f"[{self.cfg.id}] 正在启动 ACP 客户端")
         try:
             self.proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -132,11 +180,11 @@ class AcpAgent:
             timeout=180,
         )
         self.info = init
-        self.alive = True
         log(f"[{self.cfg.id}] initialize ok: "
             f"{init.get('agentInfo', {}).get('title') or init.get('agentInfo', {}).get('name')} "
             f"v{init.get('agentInfo', {}).get('version')}")
         await self.open_session()
+        self.alive = True
         return init
 
     async def open_session(self) -> str:
@@ -214,20 +262,31 @@ class AcpAgent:
         log(f"[{self.cfg.id}] session={sid} models={json.dumps(res.get('models'), ensure_ascii=False)[:160]}")
         return sid
 
-    async def stop(self) -> None:
+    async def stop(self, timeout: float = 5) -> None:
         self.alive = False
-        for t in (self._reader_task, self._stderr_task):
-            if t:
-                t.cancel()
+        tasks = [t for t in (self._reader_task, self._stderr_task, *self._callbacks)
+                 if t and t is not asyncio.current_task()]
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for fut in self._pending.values():
+            if not fut.done():
+                fut.set_exception(AcpError(f"{self.cfg.id} 连接已关闭"))
+        self._pending.clear()
         if self.proc and self.proc.returncode is None:
             try:
                 self.proc.stdin.close()  # type: ignore[union-attr]
             except Exception:  # noqa: BLE001
                 pass
             try:
-                await asyncio.wait_for(self.proc.wait(), timeout=5)
+                await asyncio.wait_for(self.proc.wait(), timeout=timeout)
             except asyncio.TimeoutError:
-                self.proc.kill()
+                if self.proc.returncode is None:
+                    try:
+                        self.proc.kill()
+                        await asyncio.wait_for(self.proc.wait(), timeout=0.25)
+                    except (ProcessLookupError, asyncio.TimeoutError):
+                        pass
 
     async def _stderr_loop(self) -> None:
         assert self.proc and self.proc.stderr
@@ -239,6 +298,10 @@ class AcpAgent:
             self.stderr_tail.append(text[:300])
             del self.stderr_tail[:-40]
             log(f"[{self.cfg.id} stderr] {text[:200]}")
+
+    def mark_progress(self) -> None:
+        """记一次「它还在动」。静默看门狗的重置点只有这一个。"""
+        self.last_progress = time.monotonic()
 
     async def _read_loop(self) -> None:
         assert self.proc and self.proc.stdout
@@ -265,8 +328,12 @@ class AcpAgent:
 
     async def _dispatch(self, msg: dict) -> None:
         if "id" in msg and "method" in msg:
-            # agent → client 的反向请求
-            asyncio.create_task(self._handle_server_request(msg))
+            # agent → client 的反向请求。它活着，只是在等人批准 —— 也算活动，
+            # 否则等人批准超过 idle 的轮次会被误判成卡死。
+            self.mark_progress()
+            task = asyncio.create_task(self._handle_server_request(msg))
+            self._callbacks.add(task)
+            task.add_done_callback(self._callback_done)
             return
         if "id" in msg:
             fut = self._pending.pop(msg["id"], None)
@@ -278,6 +345,7 @@ class AcpAgent:
             return
         method = msg.get("method")
         if method == "session/update":
+            self.mark_progress()
             if self._loading:
                 # session/load 会把整段历史当通知回放一遍。这些不是"当前发言"，
                 # 广播出去界面就会长出幽灵气泡。只计数，不转发。
@@ -286,6 +354,11 @@ class AcpAgent:
             await self.on_update({"agent": self.cfg.id, "params": msg.get("params") or {}})
         else:
             log(f"[{self.cfg.id} 通知] {method}")
+
+    def _callback_done(self, task: asyncio.Task) -> None:
+        self._callbacks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            log(f"[{self.cfg.id}] 回复反向请求失败：{task.exception()}")
 
     async def _handle_server_request(self, msg: dict) -> None:
         method, rid = msg.get("method"), msg.get("id")
@@ -317,16 +390,63 @@ class AcpAgent:
         self.proc.stdin.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
         await self.proc.stdin.drain()
 
-    async def request(self, method: str, params: dict, timeout: float = 600) -> dict:
+    async def request(self, method: str, params: dict, timeout: float = 600,
+                      idle: float = 0) -> dict:
         self._nid += 1
         rid = self._nid
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
-        await self._write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
         try:
-            return await asyncio.wait_for(fut, timeout=timeout)
+            await self._write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            if idle and idle < timeout:
+                return await self._await_idle(fut, timeout, idle)
+            return await asyncio.wait_for(asyncio.shield(fut), timeout=timeout)
+        except asyncio.CancelledError:
+            # session/update 没有 prompt 编号。停止时先等旧 prompt 结束，避免它的
+            # 尾包混入下一条。忽略 session/cancel 的适配器下次发言时重新连接。
+            if method == "session/prompt" and self.proc is not None:
+                try:
+                    await asyncio.wait_for(fut, timeout=0.75)
+                except asyncio.TimeoutError:
+                    self.resume_session_id = self.session_id
+                    await self.stop(timeout=0.25)
+                except AcpError:
+                    pass
+            raise
         finally:
             self._pending.pop(rid, None)
+
+    async def _await_idle(self, fut: asyncio.Future, timeout: float,
+                          idle: float) -> dict:
+        """绝对上限 + 静默窗口一起等，谁先到算谁。
+
+        为什么必须两个并存：只有一个绝对上限时，「适配器僵住一个字不吐」要等到
+        cap 才被发现（codex 那种 120s），而「模型在慢慢写长回答」也会被同一个
+        cap 掐死——两者在数据里长得一模一样，但修法完全相反。
+        静默窗口每收到一次活动就重置（见 `mark_progress`），所以：
+          - 一直在吐字 → 只会撞绝对上限；
+          - 中途断流 → 静默到点就掐，不用等满 cap。
+        等待中 agent 反向发来请求（等批准）也算活动：它是被人类挡住，不是挂了。
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        seen = self.last_progress
+        while True:
+            left = deadline - loop.time()
+            if left <= 0:
+                # 绝对上限到点：交给调用方的 TimeoutError 分支（和以前一样）
+                raise asyncio.TimeoutError()
+            try:
+                # shield：切片超时只取消这层等待，不能取消真正在飞的请求
+                return await asyncio.wait_for(asyncio.shield(fut),
+                                              timeout=min(idle, left))
+            except asyncio.TimeoutError:
+                now = loop.time()
+                if self.last_progress != seen:
+                    seen = self.last_progress
+                    continue
+                if now - seen >= idle:
+                    raise AcpStalled(self.cfg.id, now - seen, idle) from None
 
     # ---------- 对话 ----------
 
@@ -353,6 +473,9 @@ class AcpAgent:
                     f"或适配器 stdout 被非协议内容污染。"
                 )
             self.busy = True
+            # 静默窗口从这一轮开头算。上一轮残留的时间戳会让本轮一进来就
+            # 「已经静默了很久」，那是查不出来的假卡死。
+            self.mark_progress()
             try:
                 content: list[dict] = [{"type": "text", "text": text}]
                 content.extend(images or [])
@@ -363,6 +486,7 @@ class AcpAgent:
                         "prompt": content,
                     },
                     timeout=timeout,
+                    idle=self.cfg.idle_timeout,
                 )
                 return res
             finally:

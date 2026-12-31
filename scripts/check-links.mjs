@@ -13,13 +13,17 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.cwd();
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const REMOTE = process.argv.includes('--remote');
 const OWNER = process.env.REPO || 'ovo-pwp/acp-room';
 const BASE = `https://github.com/${OWNER}/blob/main/`;
 
-const MD = ['README.md', 'README.en.md', 'CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md'];
+const MD = [
+  'README.md', 'README.en.md', 'docs/GUIDE.md', 'docs/GUIDE.en.md',
+  'WORKSPACES.md', 'CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md',
+];
 
 let problems = 0;
 const warn = (m) => { problems++; console.log('  ✗ ' + m); };
@@ -27,18 +31,31 @@ const ok = (m) => console.log('  ✓ ' + m);
 
 // ---------- 1. 本地相对链接 ----------
 console.log('=== 本地相对链接 ===');
-const linkRe = /\[[^\]]*\]\(([^)\s]+)\)/g;
+function* links(text) {
+  // 从 ]( 开始，也能检查图片徽章外层的链接。
+  for (const m of text.matchAll(/\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^"\n']*["'])?\s*\)/g)) {
+    yield m[1] ?? m[2];
+  }
+  for (const [tag] of text.matchAll(/<[a-z][^>]*>/gi)) {
+    for (const m of tag.matchAll(/\s(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      yield m[1] ?? m[2] ?? m[3];
+    }
+  }
+}
+
 let checked = 0;
 for (const f of MD) {
   if (!fs.existsSync(path.join(ROOT, f))) { warn(`${f} 不存在`); continue; }
   const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
-  for (const m of text.matchAll(linkRe)) {
-    const href = m[1];
-    if (/^(https?:|mailto:|#)/.test(href)) continue;
-    const target = decodeURIComponent(href.split('#')[0]);
-    if (!target) continue;
+  for (const href of links(text)) {
+    const local = href.trim().split(/[?#]/, 1)[0];
+    if (!local || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(local)) continue;
+    let target;
+    try { target = decodeURIComponent(local); }
+    catch { warn(`${f} → ${href}（路径编码无效）`); continue; }
     checked++;
-    if (!fs.existsSync(path.join(ROOT, target))) warn(`${f} → ${href}（文件不存在）`);
+    const dir = target.startsWith('/') ? ROOT : path.join(ROOT, path.dirname(f));
+    if (!fs.existsSync(path.join(dir, target))) warn(`${f} → ${href}（文件不存在）`);
   }
 }
 ok(`检查了 ${checked} 条相对链接`);
@@ -58,13 +75,18 @@ ok('没有残留占位符');
 // ---------- 3. GitHub 锚点 ----------
 const cfgPath = path.join(ROOT, '.github/ISSUE_TEMPLATE/config.yml');
 const cfg = fs.readFileSync(cfgPath, 'utf8');
-const urls = [...cfg.matchAll(/url:\s*(\S+)/g)].map((m) => m[1]);
-const wantFragments = urls.filter((u) => u.includes('#')).map((u) => decodeURIComponent(u.split('#')[1]));
+// Issue 表单可能指向不同指南，按目标文件分组，每页只读取一次。
+const pages = new Map();
+for (const [, file, slug] of cfg.matchAll(/url:\s*["']?https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/blob\/main\/([^#\s]+)#([^"'\s]+)/g)) {
+  if (!pages.has(file)) pages.set(file, []);
+  try { pages.get(file).push(decodeURIComponent(slug)); }
+  catch { warn(`config.yml → ${file}#${slug}（锚点编码无效）`); }
+}
 
 if (!REMOTE) {
   console.log('\n=== GitHub 锚点 ===');
-  console.log(`  （跳过；加 --remote 验证 ${wantFragments.length} 条锚点）`);
-} else if (!wantFragments.length) {
+  console.log(`  （跳过；加 --remote 验证 ${[...pages.values()].flat().length} 条锚点）`);
+} else if (!pages.size) {
   console.log('\n=== GitHub 锚点 ===');
   ok('config.yml 没有使用锚点');
 } else {
@@ -86,15 +108,17 @@ if (!REMOTE) {
     await new Promise((r) => (ws.onopen = r));
     const ev = async (x) => (await send('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true })).result?.value;
     await send('Runtime.enable'); await send('Page.enable');
-    await send('Page.navigate', { url: `https://github.com/${OWNER}` });
-    await sleep(7000);
-    const slugs = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[id^="user-content"]')].map(e=>e.id.replace('user-content-','')))`) || '[]');
-    if (!slugs.length) {
-      warn('没抓到任何锚点（页面没加载完？）');
-    } else {
-      for (const frag of wantFragments) {
-        if (slugs.includes(frag)) ok(frag);
-        else warn(`锚点不存在: #${frag}`);
+    for (const [file, fragments] of pages) {
+      await send('Page.navigate', { url: BASE + file });
+      await sleep(7000);
+      const slugs = await ev(`[...document.querySelectorAll('[id^="user-content-"]')].map(e => e.id.replace('user-content-', ''))`);
+      if (!slugs?.length) {
+        warn(`${file} 没抓到任何锚点（页面没加载完？）`);
+        continue;
+      }
+      for (const frag of fragments) {
+        if (slugs.includes(frag)) ok(`${file}#${frag}`);
+        else warn(`锚点不存在: ${file}#${frag}`);
       }
     }
     ws.close();

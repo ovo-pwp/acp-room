@@ -13,7 +13,7 @@ import asyncio
 import time
 
 import pytest
-from test_room_seams import _fake_room_for_run
+from tests.test_room_seams import _fake_room_for_run
 
 import room as room_mod
 from room import Turn
@@ -42,6 +42,11 @@ def pacing_room(mode="free", agents=("pi", "omp", "claude", "codex")):
     r.first_chunk = {}
     r.run_budget = 0
     r.run_started = 0.0
+    # 三条计数默认关掉（和 _fake_room_for_run 一致）：谁要测预算，用例里自己设上限。
+    r.run_counts = room_mod.RunCounts(max_requests=0, max_wakes=0, max_executions=0)
+    # 引擎健康度：空表 = 每家都"还没试过"，_engine() 会当场补一个，
+    # 于是既有的控制流用例不会被冷却逻辑干扰。
+    r.engines = {}
     # 直接调 `_free_session` / `_execute` 的用例绕过了 run() 的入口，
     # 而循环第一行就是 `if not self.running: break`——不点亮它，测的是空转。
     r.running = True
@@ -147,6 +152,56 @@ def test_超时但已经开了口的说法不一样():
     turn = asyncio.run(r._execute("pi", "说一半"))
     assert turn.status == "cancelled"
     assert r.audit.events("turn_timeout")[0]["rule"].count("说了半句就停") == 1
+
+
+# ---------------------------------------------------------------- A2 卡死判定
+
+def test_静默卡死写的是另一个事件():
+    """turn_timeout 和 turn_stall 必须分开留痕：一个是「这轮太慢」，
+    一个是「它压根没在跑」，混在一个事件里就不知道该放宽上限还是该查适配器。"""
+    class Silent:
+        busy = False
+        session_id = "S-silent"
+        cancelled = False
+
+        async def prompt(self, prompt, timeout=None, images=None):
+            raise room_mod.AcpStalled("pi", silent=97.6, idle=60)
+
+        async def cancel(self):
+            self.cancelled = True
+
+    r = pacing_room()
+    a = Silent()
+    r.agents["pi"] = a
+    turn = asyncio.run(r._execute("pi", "随便说点什么"))
+    assert turn.status == "cancelled"
+    assert "卡死" in turn.text
+    assert r.status["pi"] == "卡死"
+    rows = r.audit.events("turn_stall")
+    assert len(rows) == 1
+    assert rows[0]["title"] == "97s"
+    assert "一个字都没开始" in rows[0]["rule"]
+    assert r.audit.events("turn_timeout") == []      # 两个事件不许混
+    assert a.cancelled is True
+
+
+def test_卡死但已经开了口的说法不一样():
+    """断流（吐出过内容后静默）和压根没开始（排队/适配器僵）是两种故障。"""
+    class HalfThenSilent:
+        busy = False
+        session_id = "S-half-silent"
+
+        async def prompt(self, prompt, timeout=None, images=None):
+            r.first_chunk["pi"] = time.time() + 0.01
+            raise room_mod.AcpStalled("pi", silent=61.0, idle=60)
+
+        async def cancel(self):
+            return None
+
+    r = pacing_room()
+    r.agents["pi"] = HalfThenSilent()
+    asyncio.run(r._execute("pi", "说一半然后停"))
+    assert "内容后断流" in r.audit.events("turn_stall")[0]["rule"]
 
 
 def test_正常发言也带耗时():
@@ -348,4 +403,189 @@ def test_批次里的人按名册顺序落盘():
     assert len(r.transcript) == 3
     assert spent < 0.17
     assert all(t.ms > 0 for t in turns)
+
+
+# ---------------------------------------------------------------- A3 次数预算
+
+def wired_room(**caps):
+    """再补上 `_on_update` / `_on_permission` 需要的三样，用来测工具执行数。
+
+    策略用 `from_rules` 而不是 `Policy(config=...)`：后者会把线上
+    config.json 的规则叠进来，改一次真实配置就跑挂一片用例。
+    """
+    from core.policy import Policy
+
+    r = pacing_room()
+    r._initiator = "person"
+    r.inflight_tools = {}
+    r.policy = Policy.from_rules({"default_action": "allow"})
+    r.run_counts = room_mod.RunCounts(**caps)
+    return r
+
+
+def test_请求数到顶就收_并点名还没轮到的人():
+    r = pacing_room()
+    r.run_counts = room_mod.RunCounts(max_requests=2, max_wakes=0, max_executions=0)
+
+    async def one(aid, note="", initiator="person"):
+        r.run_counts.request()
+        return Turn(seq=0, speaker=aid, name=aid.title(), text=f"{aid} 说一句",
+                    ts=time.time(), status="ok", ms=10)
+
+    r._one_turn = one
+    asyncio.run(r._free_session(note="开报个数", initiator="person",
+                                rounds=3, opening_ids=["pi"]))
+
+    rows = r.audit.events("run_requests")
+    assert len(rows) == 1 and rows[0]["tool"] == "budget"
+    assert rows[0]["title"] == "2次"
+    assert "max_requests" in rows[0]["rule"]
+    assert r.notices and "说满了" in r.notices[0]
+    # 和"到点了"是两个事件：放宽的办法完全不同（一个改秒，一个查为什么串这么多步）
+    assert r.audit.events("run_budget") == []
+
+
+def test_轮询模式请求数到顶也停():
+    r = pacing_room(mode="round", agents=("pi", "omp"))
+    r.parallel = False
+    r.run_counts = room_mod.RunCounts(max_requests=1, max_wakes=0, max_executions=0)
+    calls = []
+
+    async def one(aid, note="", initiator="person"):
+        calls.append(aid)
+        r.run_counts.request()
+        return Turn(seq=0, speaker=aid, name=aid.title(), text=f"{aid} 说一句",
+                    ts=time.time(), status="ok", ms=10)
+
+    r._one_turn = one
+    asyncio.run(r.run(speakers=["pi", "omp"], rounds=5, note="开始"))
+    # 按**轮**检查，不在一轮中间掐人：第一轮跑完（2 次请求）已经超过上限 1，第二轮不进。
+    assert calls == ["pi", "omp"]
+    assert len(r.audit.events("run_requests")) == 1
+    assert r.running is False
+
+
+def test_一次发言计一条请求_强制追问计两条():
+    """计数点必须在 `_execute`：请求的入口有三个（自由发言、轮询、讨论引擎），
+    而"被点名却说 wait"那一次是**额外的一枪**，漏计就等于预算永远数不到真花销。"""
+    class WaitThenTalk:
+        busy = False
+        session_id = "S-wait"
+        n = 0
+
+        async def prompt(self, prompt, timeout=None, images=None):
+            self.n += 1
+            r.streaming["pi"] = ("[WAIT] 没有补充" if self.n == 1
+                                 else "我的判断是先量一遍再说。")
+            return {"stopReason": "end_turn", "usage": {"totalTokens": 5}}
+
+        async def cancel(self):
+            return None
+
+    r = pacing_room(agents=("pi",))
+    r.agents["pi"] = WaitThenTalk()
+    r._addressed = {"pi"}          # 被点名：不许用退出口 → 会触发强制追问
+    turn = asyncio.run(r._execute("pi", "你怎么看"))
+    assert turn.status == "ok"
+    assert r.run_counts.requests == 2
+    assert len(r.audit.events("turn_wait_retry")) == 1
+
+
+def test_同类点名到顶后不再往下传():
+    """防的是 A@B、B@A 互相甩。上限到位后：审计一行、播报一条、选择器不再选它。"""
+    r = pacing_room(agents=("pi", "omp"))
+    r.conv_max_per_agent = 9      # 让 attempts 不先兜底，测的是叫醒这条线
+    r.run_counts = room_mod.RunCounts(max_requests=0, max_wakes=2, max_executions=0)
+
+    async def one(aid, note="", initiator="person"):
+        other = "omp" if aid == "pi" else "pi"
+        r.run_counts.request()
+        return Turn(seq=0, speaker=aid, name=aid.title(),
+                    text=f"@{other} 你怎么看", ts=time.time(), status="ok", ms=10)
+
+    r._one_turn = one
+    asyncio.run(r._free_session(note="你俩吵一下", initiator="person",
+                                rounds=3, opening_ids=["pi"]))
+
+    assert r.run_counts.wakes == {"omp": 2, "pi": 2}   # 到顶就停，不会涨到 3
+    caps = r.audit.events("turn_wake_cap")
+    assert [c["agent"] for c in caps] == ["omp", "pi"]
+    assert caps[0]["title"] == "2/2"
+    assert "max_wakes_per_agent" in caps[0]["rule"]
+    assert any("max_wakes_per_agent" in n for n in r.notices)
+    # 到顶之后没人能被同类选中 → 本场自己收，而不是继续绕
+    assert len(r.audit.events("turn_pick")) == 5
+
+
+def test_人点名不烧叫醒预算():
+    """人叫的这一次不该被同类叫醒的上限算进去——预算不该拦人的嘴。"""
+    r = pacing_room(agents=("pi", "omp"))
+    r.run_counts = room_mod.RunCounts(max_requests=0, max_wakes=1, max_executions=0)
+
+    async def one(aid, note="", initiator="person"):
+        r.run_counts.request()
+        return Turn(seq=0, speaker=aid, name=aid.title(),
+                    text="我这句不点名任何人。", ts=time.time(), status="ok", ms=10)
+
+    r._one_turn = one
+    asyncio.run(r._free_session(note="你来说", initiator="person",
+                                rounds=1, opening_ids=["pi"]))
+    assert r.run_counts.wakes == {}
+    assert r.audit.events("turn_wake_cap") == []
+
+
+def _tool_update(tcid):
+    return {"agent": "pi", "params": {"update": {
+        "sessionUpdate": "tool_call", "toolCallId": tcid,
+        "kind": "execute", "title": "跑一条命令"}}}
+
+
+def test_工具执行到顶就掐这一轮_只播一次():
+    r = wired_room(max_requests=0, max_wakes=0, max_executions=2)
+    agent = r.agents["pi"]
+
+    async def go():
+        for i in range(4):
+            await r._on_update(_tool_update(f"t{i}"))
+
+    asyncio.run(go())
+
+    assert r.run_counts.executions == 4           # 计数不能停在 2
+    assert agent.cancelled is True                 # 跨过上限的那一次把这一轮掐了
+    rows = r.audit.events("run_executions")
+    assert len(rows) == 1 and rows[0]["decision"] == "deny"
+    assert rows[0]["title"] == "2次"
+    assert len([n for n in r.notices if "max_executions" in n]) == 1
+
+
+def test_执行到顶后权限请求一律拒绝():
+    """对**会来问**的那一类 agent，预算是真的拦得住的（它在等批准）。
+    审计里那行必须是 deny，否则事后只看得到"工具没跑"，看不出是平台拦的。"""
+    r = wired_room(max_requests=0, max_wakes=0, max_executions=2)
+    r.run_counts.execution()
+    r.run_counts.execution()
+
+    params = {
+        "toolCall": {"title": "写一个文件", "kind": "edit"},
+        "options": [{"optionId": "a1", "kind": "allow_once"},
+                    {"optionId": "r1", "kind": "reject_once"}],
+    }
+    out = asyncio.run(r._on_permission({"agent": "pi", "params": params}))
+    assert out["outcome"]["optionId"] == "r1"
+
+    rows = r.audit.events("permission")
+    assert len(rows) == 1
+    assert rows[0]["decision"] == "deny"
+    assert "max_executions" in rows[0]["rule"]
+
+
+def test_没到顶时权限照旧放行():
+    r = wired_room(max_requests=0, max_wakes=0, max_executions=5)
+    params = {
+        "toolCall": {"title": "读一个文件", "kind": "read"},
+        "options": [{"optionId": "a1", "kind": "allow_once"}],
+    }
+    out = asyncio.run(r._on_permission({"agent": "pi", "params": params}))
+    assert out["outcome"]["optionId"] == "a1"
+    assert r.audit.events("permission")[0]["decision"] == "allow"
 

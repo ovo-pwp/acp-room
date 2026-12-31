@@ -1,20 +1,4 @@
-/* P2 讨论引擎前端 —— 阶段实时显示 + 讨论法/预算控件。归 omp。
- *
- * 合并方式（pi 负责）：index.html 里 app.js 之后加一行
- *   <script src="/static/p2-discuss.js"></script>
- *
- * 设计约束：不许改 app.js / index.html，所以这个文件完全自含——
- * 1. 自开一条 WebSocket：server 把所有连接都放进 ROOM.sockets 广播，天然能收到
- *    state / notice / turn_* 全部消息。只处理自己关心的，其余一律忽略，
- *    权限弹窗等仍由 app.js 处理，不会双重渲染。
- * 2. 阶段显示靠后端的 room.announce()：后端每次切阶段都会广播
- *      {"type":"notice","text":"阶段：discuss · 第 2/4 轮"}
- *    结束时广播 {"type":"notice","text":"讨论结束：<原因>"}。
- *    原来的 app.js 根本没处理 notice 类型（读了 app.js 全文确认），所以阶段
- *    切换一直是"后端在喊、前端装聋"。这里补上。
- * 3. 发起讨论走现成的 POST /api/discuss，停止走 POST /api/stop，不需要新接口。
- */
-
+/* 讨论阶段和进度复用主连接，避免每个标签页重复订阅全部对话。 */
 (function () {
   'use strict';
 
@@ -38,7 +22,8 @@
     [/超时|预算/, 'var(--warn)'],
   ];
 
-  var ws = null;
+  var sending = false;
+  window.P2 = { isSending: () => sending };
   var running = false;
   var els = {};
 
@@ -135,17 +120,27 @@
 
   function startDiscuss() {
     var input = document.getElementById('input');
-    var topic = (input && input.value.trim()) || '';
+    if (sending || window.P12?.isSending?.() || window.P14Media?.isSending?.()) return;
+    if (window.P14Media?.hasAttachments?.()) {
+      showStop('讨论模式暂不支持图片，请先切回说话模式。', 'var(--warn)');
+      return;
+    }
+    const original = input?.value || '';
+    var topic = original.trim();
     if (!topic) {
       showStop('先在下面的输入框写议题，再点这里开讨论。', 'var(--warn)');
       return;
     }
     var body = {
       topic: topic,
+      channel_id: window.roomChannelId?.(),
       method: els.method.value,
       max_rounds: parseInt(els.rounds.value, 10) || 4,
       max_tokens: (parseInt(els.tokens.value, 10) || 200) * 1000,
     };
+    const speakers = window.P11?.parse(topic)?.speakers;
+    if (speakers) body.speakers = speakers;
+    sending = true;
     els.go.disabled = true;
     els.stop.style.display = 'none';
     els.detail.textContent = '发起中…';
@@ -156,20 +151,20 @@
     }).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
-      if (!res.ok || res.j.ok === false) {
+      if (!res.ok || !res.j.ok) {
         els.go.disabled = false;
         els.detail.textContent = '';
         showStop('发起失败：' + (res.j.error || res.j.detail || ('HTTP ' + res.status)), 'var(--err)');
         return;
       }
-      if (input) input.value = '';
+      if (input.value === original) { input.value = ''; input.style.height = 'auto'; }
       renderTrack();               // 清空高亮，等后端第一条「阶段：」来点亮
       els.detail.textContent = METHOD_NAME[body.method] + ' 进行中…';
     }).catch(function (e) {
       els.go.disabled = false;
       els.detail.textContent = '';
       showStop('发起失败：' + e, 'var(--err)');
-    });
+    }).finally(() => { sending = false; });
   }
 
   function showStop(reason, color) {
@@ -216,24 +211,12 @@
     }
   }
 
-  function connect() {
-    ws = new WebSocket('ws://' + location.host + '/ws');
-    ws.onmessage = function (e) {
-      var m;
-      try { m = JSON.parse(e.data); } catch (err) { return; }
-      if (m.type === 'notice') {
-        onNotice(m.text || '');
-        return;
-      }
-      if (m.type === 'state') {
-        var was = running;
-        running = !!m.running;
-        if (!running && was) {           // 一场讨论结束（可能没走 announce 兜底）
-          els.go.disabled = false;
-        }
-      }
-    };
-    ws.onclose = function () { setTimeout(connect, 3000); };
+  function onRoomMessage({ detail: m }) {
+    if (m.type === 'notice') onNotice(m.text || '');
+    if (m.type === 'state') {
+      running = !!m.running;
+      els.go.disabled = running;
+    }
   }
 
   function init() {
@@ -243,7 +226,8 @@
       setTimeout(init, 200);
       return;
     }
-    connect();
+    document.addEventListener('room:message', onRoomMessage);
+    if (typeof state !== 'undefined' && state) onRoomMessage({ detail: state });
   }
 
   if (document.readyState === 'loading') {

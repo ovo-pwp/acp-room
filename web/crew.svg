@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 428 188" fill="none">
+  <defs>
+    <linearGradient id="ivory" x2=".35" y2="1"><stop stop-color="#fff"/><stop offset=".48" stop-color="#fafaff"/><stop offset="1" stop-color="#e0e1fb"/></linearGradient>
+    <linearGradient id="violet" x2=".38" y2="1"><stop stop-color="#baaaff"/><stop offset=".45" stop-color="#8e7af4"/><stop offset="1" stop-color="#6756d7"/></linearGradient>
+    <linearGradient id="mint" x2=".35" y2="1"><stop stop-color="#b5f4e9"/><stop offset="1" stop-color="#44c2ae"/></linearGradient>
+    <linearGradient id="peach" x2=".35" y2="1"><stop stop-color="#ffdda8"/><stop offset="1" stop-color="#ffa574"/></linearGradient>
+    <linearGradient id="glass" x2=".25" y2="1"><stop stop-color="#494461"/><stop offset=".55" stop-color="#302f50"/><stop offset="1" stop-color="#24213b"/></linearGradient>
+    <linearGradient id="paper" x1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f6f5ff"/></linearGradient>
+    <radialGradient id="air"><stop stop-color="#e7e7ff"/><stop offset="1" stop-color="#f3f2ff" stop-opacity="0"/></radialGradient>
+    <filter id="lift" x="-40%" y="-40%" width="180%" height="210%"><feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#5640a7" flood-opacity=".16"/></filter>
+    <filter id="shade" x="-40%" y="-70%" width="180%" height="240%"><feGaussianBlur stdDeviation="6"/></filter>
+    <g id="spark" fill="currentColor"><path d="M0-10C1-3 3-1 10 0 3 1 1 3 0 10-1 3-3 1-10 0-3-1-1-3 0-10"/></g>
+    <g id="bot">
+      <path d="M0-32v-11" stroke="#686190" stroke-width="3.4" stroke-linecap="round"/>
+      <circle cy="-45" r="5.5" fill="currentColor"/><circle cx="-1.2" cy="-46.5" r="1.8" fill="white" opacity=".7"/>
+      <rect x="-56" y="-13" width="112" height="30" rx="10" fill="currentColor"/>
+      <rect x="-48" y="-33" width="96" height="72" rx="29" fill="url(#ivory)" stroke="#d2d3ee"/>
+      <path d="M-39-15Q-35-28-17-28H14" stroke="white" stroke-linecap="round" stroke-width="4"/>
+      <rect x="-40" y="-20" width="80" height="47" rx="21" fill="currentColor" opacity=".36"/>
+      <rect x="-37" y="-18" width="74" height="42" rx="19" fill="url(#glass)"/>
+      <path d="M-30-7Q-26-14-17-14H13" stroke="white" stroke-opacity=".15" stroke-width="2.6" stroke-linecap="round"/>
+      <g fill="currentColor"><rect x="-19" y="-5" width="7.5" height="15" rx="3.75"/><rect x="11.5" y="-5" width="7.5" height="15" rx="3.75"/></g>
+      <path d="M-4 8q4 4 8 0" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <ellipse cx="214" cy="100" rx="213" ry="89" fill="url(#air)"/>
+  <ellipse cx="214" cy="165" rx="119" ry="8" fill="#6f5ed1" opacity=".15" filter="url(#shade)"/>
+  <g stroke="#c5bfed" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="3 6">
+    <path d="M56 101C-2 132 94 161 209 150C323 141 421 100 375 72Q344 53 274 49"/>
+    <path d="M97 70Q119 31 183 36M273 45Q285 46 300 57"/>
+  </g>
+  <g filter="url(#lift)">
+    <g transform="translate(106 107) rotate(-11) scale(.87)" color="#72e4ce">
+      <rect x="-40" y="-13" width="78" height="65" rx="27" fill="url(#mint)"/>
+      <use href="#bot"/>
+    </g>
+    <g transform="translate(321 100) rotate(10) scale(.89)" color="#ffbe89">
+      <rect x="-40" y="-13" width="78" height="65" rx="27" fill="url(#peach)"/>
+      <use href="#bot"/>
+    </g>
+    <g transform="translate(213 79) scale(1.28)" color="#ac9cff">
+      <rect x="-42" y="15" width="84" height="46" rx="21" fill="url(#violet)"/>
+      <use href="#bot"/>
+    </g>
+    <g transform="translate(161 122) rotate(-4)">
+      <rect x="-3" y="4" width="103" height="47" rx="12" fill="#9589eb"/>
+      <rect width="103" height="47" rx="12" fill="url(#paper)" stroke="#d5d2f7"/>
+      <rect x="12" y="12" width="23" height="23" rx="7" fill="url(#violet)"/>
+      <path d="m18 23 4 4 7-8" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M45 19h43M45 28h28" stroke="#bab4ed" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(286 29) rotate(10)"><path d="M0 1a7 7 0 0 1 7-7h23a7 7 0 0 1 7 7v12a7 7 0 0 1-7 7H17l-9 7v-7H7a7 7 0 0 1-7-7Z" fill="url(#violet)"/><path d="M10 7h.1M18 7h.1M26 7h.1" stroke="#fff" stroke-width="4.2" stroke-linecap="round"/></g>
+  </g>
+  <use href="#spark" transform="translate(124 36)" color="#8f81e9"/>
+  <use href="#spark" transform="translate(376 127) scale(.82)" color="#f9ae62"/>
+  <use href="#spark" transform="translate(53 76) scale(.68)" color="#70cfbd"/>
+  <circle cx="83" cy="42" r="3" fill="#f8bd80"/><circle cx="352" cy="45" r="4" fill="#abc3fd"/>
+  <circle cx="83" cy="154" r="4" fill="#aca3f7"/><circle cx="339" cy="154" r="3" fill="#6ecfbc"/>
+</svg>

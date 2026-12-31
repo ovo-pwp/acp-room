@@ -7,7 +7,7 @@
    - 同时多条：按 m.id 区分，各自独立；决定后变结果态，不再可点
    - 按钮分档照 OpenBot：从 ACP options 的 kind 映射（allow_once/allow_always/
      reject_once/reject_always），没有 reject 档时补一个"拒绝"(__cancel__)
-   - 策略行接 P7 的输入（window.p7Audit.permRule），兜底 /api/agents，再兜底"未知"
+   - 优先显示本次审批附带的规则，旧消息回退到 P7 和 /api/agents
    - 决定走 POST /api/permission（不依赖 app.js 内部的 ws 变量）
    自包含：样式内嵌 <style>（本单只许新增这一个文件）。 */
 (() => {
@@ -36,6 +36,8 @@
 }
 .p9-approval .p9-btn:hover { border-color: var(--accent); color: var(--accent); }
 .p9-approval .p9-btn.p9-deny { color: var(--err); }
+.p9-approval .p9-btn:disabled { opacity: .55; cursor: wait; }
+.p9-approval .p9-status:not(:empty), .p9-expired { font-size: 12px; margin-top: 6px; color: var(--warn); }
 .p9-approval .p9-btn.p9-deny:hover { border-color: var(--err); }
 .p9-approval.p9-result { border-color: var(--line); border-left-color: var(--ok);
   background: var(--panel); }
@@ -78,25 +80,65 @@
       <div class="p9-line">${esc(name)} 想执行：${esc(m.tool || '工具调用')}</div>
       <div class="p9-policy">策略：<span class="p9-rule">查询中…</span></div>
       <div class="p9-opts">${opts.join('')}</div>
+      <div class="p9-status" role="status"></div>
     </div>`;
   }
 
   function wire(card, m) {
-    card.querySelectorAll('.p9-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    const channel = window.roomChannelId?.();
+    const buttons = card.querySelectorAll('.p9-btn');
+    const status = card.querySelector('.p9-status');
+    let locked = false;
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (locked) return;
+        locked = true;
+        buttons.forEach(b => { b.disabled = true; });
+        status.textContent = '正在提交，等待确认…';
         const opt = btn.dataset.opt;
-        const approved = !/reject|__cancel__/.test(opt);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        let data;
+        try {
+          const response = await fetch('/api/permission', {
+            method: 'POST', signal: controller.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: m.id, optionId: opt, channel_id: channel }),
+          });
+          if (response.status === 409) {
+            card.className = 'p9-expired';
+            card.textContent = '房间已切换，该请求已失效。';
+            return;
+          }
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          data = await response.json();
+          if (typeof data?.ok !== 'boolean') throw new Error('响应格式异常');
+        } catch (e) {
+          // 连接中断时，服务端可能已收到决定。保留选项，只允许用户主动重试。
+          const reason = controller.signal.aborted ? '超时' : e.message;
+          status.textContent = '未收到确认（' + reason + '），可重试。';
+          locked = false;
+          buttons.forEach(b => { b.disabled = false; });
+          return;
+        } finally {
+          clearTimeout(timer);
+        }
+        const label = esc(agentName(m.agent)) + ' · ' + esc(m.tool || '工具调用');
+        if (!data.ok) {
+          card.className = 'p9-expired';
+          card.innerHTML = '请求已失效或已处理 · ' + label;
+          return;
+        }
+        // ACP 的 optionId 可以是任意字符串，先按选项声明的 kind 判断。
+        const option = (m.options || []).find(o => String(o.optionId) === opt);
+        const kind = option?.kind || opt;
+        const result = opt === '__cancel__' || /^reject/.test(kind) ? '🚫 已拒绝'
+          : /^allow/.test(kind) ? '✅ 已批准' : '已提交选择';
         card.classList.add('p9-result');
         card.innerHTML = `
-          <div class="p9-head">${approved ? '✅ 已批准' : '🚫 已拒绝'}</div>
-          <div class="p9-line">${esc(agentName(m.agent))} · ${esc(m.tool || '工具调用')}</div>
+          <div class="p9-head">${result}</div>
+          <div class="p9-line">${label}</div>
           <div class="p9-when">${new Date().toLocaleTimeString('zh-CN', { hour12: false })}</div>`;
-        // 决定发给后端（乐观 UI：本地先变结果态，后端失败不回滚——决定已经做了）
-        fetch('/api/permission', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: m.id, optionId: opt }),
-        }).catch(() => { /* 后端没响应不阻塞界面 */ });
       });
     });
   }
@@ -104,9 +146,9 @@
   /* ---- 策略行：接 P7 的输入 ---- */
   let agentsCache = null;
   async function fillPolicy(card, m) {
-    let rule = null;
+    let rule = m.why;
     const store = window.p7Audit || null;
-    if (store && store.permRule) rule = (store.permRule(m.agent) || {}).rule || null;
+    if (!rule && store && store.permRule) rule = (store.permRule(m.agent) || {}).rule || null;
     if (!rule) {
       try {
         if (agentsCache === null) {

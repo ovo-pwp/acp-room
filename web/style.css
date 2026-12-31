@@ -1,602 +1,307 @@
-/* ============================================================
-   ACP Room 样式
-
-   结构：
-     1. 设计令牌（颜色 / 间距 / 字号 / 圆角）—— 所有尺寸都从这里取
-     2. 基础与重置
-     3. 侧栏
-     4. 消息流
-     5. 输入区
-     6. 浮层与卡片
-     7. 面板停靠（多块右侧面板互斥）
-     8. 窄屏降级
-
-   关于"密度"的历史问题（2026-11-03）：
-     原来侧栏里 #agents / .p1-config / #p3-skills 三块抢垂直空间，
-     P3 面板无样式、自然高度 3738px，把另外两块挤成 20px，
-     整页被撑到 4012px（body overflow:hidden → 看不见也滚不动）。
-     那次只做了"谁也压不死谁"的修补，**没有解决"同时摊开太多面板"**。
-     这次改的是信息架构：侧栏分区可折叠，右侧面板互斥。
-   ============================================================ */
-
-/* ---------- 1. 设计令牌 ---------- */
 :root {
-  /* 颜色（名字保持不变：其它 12 个面板文件共用了 54 处 var(--line) 之类） */
-  --bg: #0d1117;
-  --panel: #161b22;
-  --panel2: #1c2230;
-  --line: #2b3441;
-  --line-soft: #222a35;          /* 更弱的分隔线，用于区内分隔 */
-  --text: #e6edf3;
-  --dim: #8b949e;
-  /* 三级文字原来是 #6e7681，在 #0d1117 上只有 3.6:1 —— 小字号下看着"发灰发糊"，
-     正是"整个页面没光"的一部分。提到 4.5:1 左右，仍然明显弱于正文。 */
-  --dim2: #7d8590;
-  --accent: #6ea8fe;
-  --accent-soft: #1f6feb22;      /* 人类发言底色 */
-  --ok: #7ee787;
-  --warn: #ffb86c;
-  --err: #ff7b72;
-
-  /* 层次用的一组"光"。深色界面显平，通常不是颜色不够，是没有明暗过渡：
-     加一层极淡的顶部高光和一层柔和的投影，卡片才有"浮起来"的感觉。 */
-  --bevel: inset 0 1px 0 #ffffff0f;               /* 顶边高光 */
-  --lift: 0 1px 2px #00000040, 0 8px 24px #00000024;
-
-  /* 间距阶梯。8 的倍数为主，避免 3px/5px/7px 这类手工值堆积 */
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 24px;
-  --sp-6: 32px;
-  --sp-7: 48px;
-
-  /* 字号阶梯。原来是 10/11/12/13/14/15px 各写各的，没有层级 */
-  --fs-xs: 11px;                 /* 元信息：时间、token、耗时 */
-  --fs-sm: 12px;                 /* 次要说明 */
-  --fs-base: 13.5px;             /* 正文（消息内容） */
-  --fs-md: 15px;                 /* 小标题 */
-  --fs-lg: 17px;                 /* 页面标题 */
-
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-full: 999px;
-
-  --shadow-1: 0 1px 2px #00000040;
-  --shadow-2: 0 8px 24px #00000055;
-  --shadow-3: 0 24px 64px #000000a0;
-
-  --rail-w: 340px;               /* 右侧面板统一宽度 */
-  --aside-w: 300px;
-  --ease: cubic-bezier(.4, 0, .2, 1);
-
-  /* 原生控件（select 弹出层、滚动条）跟着暗色走。
-     不加这条，select 的下拉面板是系统白底 + 页面浅色字 → 看不见。 */
-  color-scheme: dark;
+  color-scheme:light;
+  --bg:#fff;--panel:#fff;--panel2:#f7f8fb;--text:#20243b;--fg:var(--text);
+  --dim:#677087;--dim2:#80899f;--fg-dim:var(--dim);--line:#e1e4ee;--line-soft:#edf0f5;
+  --accent:#6355df;--accent-soft:#efedff;--ok:#11845f;--warn:#ac651d;--err:#c43d51;
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;--sp-7:40px;
+  --fs-xs:11.5px;--fs-sm:13px;--fs-base:14px;--fs-md:15px;--fs-lg:18px;
+  --r-sm:7px;--r-md:10px;--r-lg:16px;--r-full:999px;
+  --shadow-1:0 1px 3px #2520490a;--shadow-2:0 8px 30px #27205913;--shadow-3:0 20px 64px #27205920;
+  --bevel:inset 0 1px 0 #ffffff55;--lift:var(--shadow-2);--ease:cubic-bezier(.2,0,.2,1);
+  --rail-w:min(390px,100vw);--aside-w:262px;--gutter:clamp(22px,3vw,46px);
+  --content:880px;accent-color:var(--accent);
 }
+* {box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#d7dbea transparent}
+body {margin:0;color:var(--text);background:var(--bg);font:14px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;
+  height:100vh;height:100dvh;overflow:hidden;display:grid;grid-template-columns:var(--aside-w) minmax(0,1fr)}
+body,button,input,textarea,select {font-family:"Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+button,select,input,textarea {font-size:inherit;color:inherit}
+button {display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;
+  color:#3e465f;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 13px;
+  line-height:1.45;font-weight:500;transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
+button:hover:not(:disabled){color:#5144cc;border-color:#c3baf9;background:#f6f5ff}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:#6355df;border-color:#5f50d5;box-shadow:0 2px 4px #4735bb1a,var(--bevel);color:#fff;font-weight:600}
+button.primary:hover:not(:disabled){background:#5647d4;color:white;border-color:#5141c2;box-shadow:0 3px 9px #40359f2e}
+button.primary:disabled {background:#ececf6;border-color:#e7e7f1;color:#9599ad;box-shadow:none;opacity:1}
+button:active:not(:disabled){transform:translateY(1px)}
+[hidden]{display:none}
+input,select,textarea {min-width:0;accent-color:var(--accent)}
+textarea::placeholder,input::placeholder{color:#8991a7;opacity:1}
+:focus-visible{outline:3px solid #b6afff;outline-offset:2px}
+a{color:var(--accent)}
+code,pre{font-family:Consolas,"SFMono-Regular",monospace}
+.ui-icon{flex:none;vertical-align:middle;display:inline-block}
+::selection {background:#dedaff;color:#2d236b}
+.sp{flex:1 1 auto}
 
-/* ---------- 2. 基础与重置 ---------- */
-select option { background: var(--panel); color: var(--text); }
+/* 左侧工作区 */
+#sidebar{background:#f7f8fc;border-right:1px solid var(--line);display:flex;flex-direction:column;
+  min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:0 15px 15px;gap:0}
+#sidebar>*{flex:none;min-width:0;max-width:100%}
+#sidebar>header{display:flex;align-items:center;gap:11px;padding:0 9px;height:75px}
+.brand{flex:none;filter:drop-shadow(0 3px 4px #563cc220)}
+h1{font-size:21px;font-weight:700;line-height:1.2;letter-spacing:-.8px;margin:0}
+#members-toggle{display:none}
+#sidebar .workspace-card{margin:9px 1px 20px;background:#fff;border:1px solid #e4e6ef;
+  box-shadow:var(--shadow-1);border-radius:12px;padding:12px;display:flex;align-items:center;gap:11px}
+.workspace-card .ui-icon{color:#7464dd;background:#efeefe;width:34px;height:34px;padding:7px;border-radius:10px}
+.workspace-card div{min-width:0}
+.workspace-card b {font-size:13px;font-weight:600}
+#cwd{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;direction:rtl;text-align:left;
+  color:var(--dim);font:12px/1.7 "Segoe UI",sans-serif;unicode-bidi:plaintext;display:block}
+.side-title {display:flex;align-items:center;gap:7px;color:var(--dim);font-size:12px;
+  font-weight:600;letter-spacing:.05em;padding:0 8px;margin-bottom:7px}
+#roster-size:not(:empty) {color:#665bc4;background:#e9e7fa;border-radius:8px;padding:0 6px;font-size:11px}
+#add-shortcut{border:0;background:transparent;color:var(--dim);padding:5px;border-radius:7px;margin-left:auto}
+#add-shortcut:hover{background:#e9e6fa}
+#sidebar #agents{flex:1 0 auto;display:flex;flex-direction:column;gap:3px;min-height:0}
+#agents:empty::after {content:"还没有成员";font-size:13px;margin:3px 9px 12px;color:#8a91a3}
+#sidebar .agent{position:relative;cursor:pointer;display:flex;gap:11px;padding:11px 24px 11px 8px;
+  border-radius:12px;align-items:center;min-width:0}
+#sidebar .agent:hover{background:#edecf7}
+.agent-face,.turn .av{position:relative;display:grid;place-items:center;flex:none;width:37px;height:37px;
+  border-radius:13px;color:#594bca;background:#e9e6ff;font-weight:650;font-size:13px;letter-spacing:.02em}
+.agent[data-tone="1"] .agent-face,.turn[data-tone="1"] .av{background:#d8f5eb;color:#08785e}
+.agent[data-tone="2"] .agent-face,.turn[data-tone="2"] .av{background:#ffebdc;color:#b25523}
+.agent[data-tone="3"] .agent-face,.turn[data-tone="3"] .av{background:#dfedff;color:#235aa8}
+.agent .dot{position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border:2px solid var(--panel2);border-radius:50%}
+.agent .meta{min-width:0;flex:1}
+.agent .nm{font-weight:600;overflow-wrap:anywhere}
+.agent .hint{color:var(--dim);font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.agent .hint:empty{display:none}
+.agent .st{font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.agent .idx{display:none}
+.agent .rs{font-size:11px;color:var(--ok);margin-left:4px}
+.agent .lost{color:var(--warn)}
+.mchip{font-size:11px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:1px 6px;background:white;color:var(--accent)}
+#sidebar .p14-rm{color:#898fa4;right:1px;top:12px;border:0}
+#sidebar #p14-panel{margin:8px 0 15px;background:transparent;border:1px dashed #d2d6e5;border-radius:11px;box-shadow:none}
+#sidebar #p14-body[hidden]{display:none}
+#sidebar #p14-toggle{background:transparent;color:#606a85;font-size:13px;padding:10px 12px;font-weight:500}
+#sidebar #p14-toggle span:first-child:before{content:"＋";margin-right:6px}
+#sidebar .aside-actions{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+#room-actions button{font-size:13.5px;background:none;border:none;box-shadow:none;color:#4e5670;min-height:38px;
+  justify-content:flex-start;padding:8px 12px;gap:13px;border-radius:9px}
+#room-actions button .ui-icon{color:#78819e}
+#room-actions button:hover,#room-actions .current,body.rail-open #rail-btn,body.p7-rail-open #audit-btn,body.p13-rail-open #health-btn{background:#ecebfc;color:#5547cd}
+#room-actions button:hover .ui-icon{color:inherit}
+#room-actions .danger:hover{color:var(--err);background:#ffecee}
+#sidebar .p19-rooms {padding:6px 9px;margin:0 0 8px}
+#sidebar .p19-rooms select {color:var(--text);background:#fff;border:1px solid var(--line);min-width:0;max-width:100%;padding:6px}
+body[data-demo] #add-shortcut{display:none}
 
-input:focus, select:focus, textarea:focus, button:focus,
-input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
+/* 会话顶部 */
+main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;overflow:hidden;
+  background:radial-gradient(ellipse 64% 57% at 54% 17%,#f5f4ff88,transparent 90%),white}
+main #job-bar{min-height:74px;gap:10px;padding:14px var(--gutter);background:#ffffffcf;border-bottom:1px solid var(--line-soft)}
+main #job-meta,.room-path{display:flex;align-items:center;gap:10px}
+.room-path{color:var(--dim);font-size:14px}
+.room-path svg:last-child{color:#abb1c5;width:15px}
+main #job-name{font-size:15px;color:#272842}
+main #job-count[data-empty="true"]{color:var(--dim);background:var(--panel2)}
+main #job-count{color:var(--ok);background:#eaf8f2;padding:3px 9px;border-radius:20px;font-size:12px;display:flex;align-items:center;gap:6px}
+#job-count::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+main #job-bar button{min-height:38px;padding:8px 14px;font-size:13.5px}
+main #job-detail {color:var(--accent);background:#f5f4ff;border:1px solid #e2defd}
+main #job-progress{flex:none;padding:10px var(--gutter);gap:8px;background:#fcfcff}
+main #job-progress .job-chip{font-size:12px;background:#fff;border-radius:8px;padding:6px 11px}
+main #job-progress .job-chip.running{background:#f2f0fe;border-color:#d6d0ff}
+main #job-progress .job-chip.completed{background:#eefaf5;border-color:#cfeee3}
+main #job-progress .job-chip.failed{background:#fff1f3;border-color:#f5d4da}
+main #history-bar{height:44px;padding:0 var(--gutter);background:white}
+main #history-bar #history-search{background:#f8f8fc;border-radius:8px}
+main #history-bar button:hover{background:#f2f0ff}
+#log .turn.history-hit{outline:2px solid #eeb358;background:#fffcf5}
+::highlight(room-history){background:#ffe293;color:#553816}
 
-* { box-sizing: border-box; }
+/* 引导 */
+#welcome{flex:1;min-height:0;overflow:auto;padding:22px var(--gutter);text-align:center}
+#welcome:not([hidden]){display:flex}
+#log:not(:empty) + #welcome, #log:empty{display:none}
+.welcome-body{width:min(600px,100%);margin:auto}
+.crew-art{display:block;max-width:100%;height:auto;width:clamp(216px, 39vh, 348px);margin:0 auto 16px;user-select:none}
+#welcome-title{font-size:clamp(25px,2.25vw,34px);font-weight:700;line-height:1.34;letter-spacing:-.8px;margin:0}
+#welcome-hint{color:var(--dim);font-size:15px;margin:12px auto 24px;line-height:1.85;text-wrap:balance}
+#welcome .job-welcome-actions{justify-content:center;gap:12px}
+#welcome button{min-height:43px;padding:10px 20px;font-size:14px}
+#welcome .primary{box-shadow:0 5px 14px #5140ce2a,var(--bevel)}
+#welcome-examples{display:grid;gap:8px;margin:0 auto;width:min(100%,510px)}
+#welcome-examples button{background:#ffffffc4;font-size:13.5px;border:1px solid var(--line);box-shadow:var(--shadow-1);
+  padding:11px 15px;text-align:left;justify-content:flex-start;font-weight:400;white-space:normal}
+#welcome-examples button::after{content:"↗";margin-left:auto;color:var(--dim2);font-size:16px}
+#welcome-examples button:hover{background:#f8f7ff;border-color:#ccc7f3}
+#welcome-examples strong{color:var(--accent)}
+#welcome-examples button:nth-child(2) strong{color:#15816b}
+#welcome-tip,#welcome-real{font-size:12.5px;color:var(--dim2);margin:15px 0 0}
+#welcome-real summary{color:var(--accent);cursor:pointer}
+#welcome-real p{color:var(--dim);text-align:left}
+main:has(#welcome-examples button) .crew-art{width:clamp(148px,24vh,255px);margin-bottom:10px}
+main:has(#welcome-examples button) #welcome-hint{margin:8px 0 16px}
 
-/* 主题化滚动条。默认的浅色滚动条在深色页面上是两条刺眼的白线 */
-* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-*::-webkit-scrollbar { width: 10px; height: 10px; }
-*::-webkit-scrollbar-track { background: transparent; }
-*::-webkit-scrollbar-thumb {
-  background: var(--line); border-radius: var(--r-full);
-  border: 3px solid transparent; background-clip: content-box;
-}
-*::-webkit-scrollbar-thumb:hover { background: #3a4553; background-clip: content-box; }
+/* 消息和附件 */
+#log{flex:1;min-height:0;overflow-y:auto;scroll-behavior:auto;padding:24px max(var(--gutter), (100% - var(--content))/2) 14px}
+.turn{position:relative;display:flex;align-items:flex-start;gap:13px;min-width:0;padding:13px 6px;margin-bottom:8px;
+  border-radius:13px;color:var(--text);line-height:1.8}
+.turn .body{min-width:0;overflow-wrap:anywhere}
+.turn .av{width:36px;height:36px;font-size:13px;background:color-mix(in srgb,var(--c,#6455df) 14%,#f7f7ff)!important}
+.turn .who{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;color:#788198;font-size:12px}
+.turn .nm{color:var(--text)!important;font-weight:600;font-size:14px}
+.turn .tm{font-size:12px;color:#8b94aa}
+.turn .mdl,.turn .firsttok,.turn .tk{font-size:11px;color:#778198}
+.turn .mdl{padding:0 6px;background:#f4f5fb;border-radius:5px}
+.turn .txt{font-size:15px;line-height:1.85;white-space:pre-wrap;margin-top:5px;min-width:0;overflow-wrap:anywhere}
+.turn .txt :is(ul,ol){white-space:normal;padding-left:1.6em;margin:5px 0}
+.turn .txt li::marker{color:var(--accent)}
+.turn .txt code{color:#5544b4;background:#f1f0fb;border-radius:5px;padding:1px 5px;font-size:13px}
+.turn .txt pre{background:#f6f7fb;border:1px solid var(--line);white-space:pre;overflow:auto;padding:14px 16px;border-radius:10px;font-size:13px;line-height:1.6}
+.turn.human{flex-direction:row-reverse}
+.turn.human .who{justify-content:flex-end}
+.turn.human .body{max-width:85%}
+.turn.human .txt{background:#eeecff;border-radius:16px 4px 16px 16px;padding:10px 16px}
+.turn.human .av{background:#6355df!important;color:white}
+.turn.err .txt,.turn .slow{color:var(--err)}
+.turn .tools{display:flex;flex-wrap:wrap;gap:8px}
+.turn .tools:not(:empty){margin:10px 0}
+.turn .attachment{display:inline-block;margin:10px 6px 0 0}
+.turn .attachment img{height:92px;width:135px;object-fit:contain;border:1px solid var(--line);border-radius:10px}
+.turn .caret{display:inline-block;width:2px;height:1em;vertical-align:middle;background:var(--accent);animation:blink 1s steps(2,end) infinite}
+@keyframes blink{50%{opacity:0}}
 
-body {
-  margin: 0;
-  /* 三层：右上一点冷光、左下一点暖调余光、底色。
-     都用极低透明度，目的是让大面积深色有明暗走向，不是加装饰。
-     纯平面 #0d1117 铺满整屏时，眼睛找不到焦点，整页就显得"死"。 */
-  background:
-    radial-gradient(1100px 620px at 82% -8%, #1c2a44 0%, transparent 58%),
-    radial-gradient(900px 520px at 6% 106%, #17202e 0%, transparent 62%),
-    var(--bg);
-  background-attachment: fixed;
-  color: var(--text);
-  height: 100vh;
-  display: grid;
-  grid-template-columns: var(--aside-w) 1fr;
-  overflow: hidden;
-  font: var(--fs-base)/1.7 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
+/* 作业区底部输入器 */
+main footer,main #p2-panel {flex:none;width:min(var(--content),100% - var(--gutter) * 2);margin:0 auto}
+main footer {padding:10px 0 14px;max-height:48dvh;overflow-y:auto}
+.composer {margin:3px;background:white;border-radius:19px;padding:15px 15px 12px;border:1px solid #dadde8;
+  box-shadow:0 2px 4px #24224808,0 9px 25px -15px #3b378f33;transition:border-color .15s}
+.composer:focus-within {border-color:#aca3f8;box-shadow:0 0 0 3px #7764ea0c}
+#input {width:100%;font:inherit;display:block;font-size:15px;line-height:1.55;
+  padding:0 4px;border:none;outline:none;background:transparent;resize:none;min-height:49px;max-height:23dvh}
+.compose-tools,.chat-prefs,.chat-prefs label,.bar{display:flex;align-items:center}
+.compose-tools{gap:8px;margin-top:10px}
+.chat-prefs{gap:16px;padding-left:8px;color:var(--dim);font-size:12.5px}
+.chat-prefs label{gap:6px;cursor:pointer}
+#rounds{border:1px solid var(--line);border-radius:7px;width:50px;height:28px;padding:2px 5px;text-align:center;color:var(--text)}
+#auto{margin:0;width:14px;height:14px}
+#mode-slot #p12-bar {display:flex;align-items:center;gap:10px;margin-top:0;flex-wrap:wrap}
+#p12-bar>span:first-child, #p12-hint{display:none}
+#p12-bar .p12-seg {display:flex;gap:2px;border:0;padding:3px;border-radius:10px;background:#f3f4f8}
+#p12-bar .p12-seg button {height:30px;background:none;box-shadow:none;border-radius:8px;
+  color:var(--dim);padding:0 12px;font-size:13px;font-weight:500;gap:6px}
+#p12-bar .p12-seg button.on{background:white;color:var(--accent);box-shadow:0 1px 4px #2b2c541c}
+.p12-seg svg{width:15px;height:15px}
+#p12-disc-opts{font-size:12px;align-items:center}
+#p12-disc-opts select,#p12-disc-opts input {border:1px solid var(--line);color:var(--text);background:#fff;padding:4px;border-radius:6px}
+#p12-disc-opts input{width:50px}
+#send,#stop{height:38px;flex:none;padding:7px 17px}
+#stop{color:var(--err);background:#fff2f4;border-color:#f9c8d3}
+#stop svg{width:14px;height:14px}
+#stop:disabled{display:none}
+.composer .p14-pick{color:#747d97;background:transparent;display:flex;align-items:center;border:0;padding:7px 9px;height:36px}
+.composer .p14-pick .ui-icon{width:21px;height:21px}
+.composer .p14-tray{display:none}
+.bar {font-size:12px;color:#828ca2;gap:10px;padding:7px 7px 0;min-height:30px}
+#status{overflow-wrap:anywhere;color:#68718b}
+#status::before{display:inline-block;content:"";width:7px;height:7px;border-radius:50%;margin:0 7px 1px 0;background:#35b987}
+body.disconnected #status::before{background:var(--warn)}
+#saved:not(:empty) + .key-hint{border-left:1px solid var(--line);padding-left:12px}
+main #p2-panel{background:none;border:0;padding:8px 4px;color:var(--dim)}
+main:not(:has(#p12-disc.on)) #p2-panel:not(:has(.cur, #p2-detail:not(:empty), #p2-stop:not(:empty))){display:none}
+#p2-panel .p2-track{justify-content:center;color:#979bb1}
+#p2-panel .p2-chip{color:var(--dim);border:none;padding:3px 8px}
+#p2-panel .p2-chip.cur{background:var(--accent-soft);color:var(--accent)}
+#p2-panel .p2-chip.done{color:var(--ok)}
+#p2-panel .p2-row{justify-content:center}
+#p2-panel .p2-row:last-child:not(:has(:not(:empty))){display:none}
+#perm{position:fixed;inset:0;background:#20233c48;display:none;place-items:center;z-index:70;backdrop-filter:blur(4px)}
+#perm.show{display:grid}
+.card{background:var(--panel);border-radius:16px;padding:22px;width:min(500px,95vw);box-shadow:var(--shadow-3)}
+.card h3,.card p{margin:0 0 12px}
+.card .opts{display:flex;gap:10px;flex-wrap:wrap}
 
-/* ---------- 3. 侧栏 ---------- */
-aside {
-  background: var(--panel);
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  /* 侧栏自己不滚了。旧版 `overflow: hidden auto` 让它整列滚，
-     而底部按钮又是 sticky —— 展开的面板就会被压在按钮底下。
-     现在只有 agent 列表滚，其它都是固定高度的行。 */
-  overflow: hidden;
+/* 三种抽屉共用停靠位置 */
+#rail {position:fixed;inset:0 0 0 auto;z-index:45;width:var(--rail-w);display:flex;
+ flex-direction:column;background:#fff;transform:translateX(100%);transition:transform .18s var(--ease);visibility:hidden}
+body.rail-open #rail{transform:none;visibility:visible}
+#p7-audit,#p13-panel{width:var(--rail-w)!important}
+#p7-audit.p7-collapsed,#p13-panel.p13-hide{transform:translateX(100%)!important;visibility:hidden}
+body #p7-aud-tab,body #p13-tab{display:none!important}
+.rail-head{display:flex;align-items:center;gap:6px;flex:none}
+.rail-tabs{display:flex;gap:4px;flex:1;min-width:0}
+.rail-tab{flex:1;padding:6px 4px;font-size:13px;white-space:nowrap}
+.rail-close{flex:none;width:32px;height:32px;padding:0}
+.rail-body{min-height:0;overflow-y:auto;flex:1}
+.rail-pane{display:none}
+.rail-pane.on{display:block}
+.rail-empty{color:var(--dim);font-size:13px}
+#rail :is(.p1-config,.p3-panel,#p3-skills,#p16-perf){max-height:none;overflow:visible}
+@media(min-width:1310px){
+  body:is(.rail-open,.p7-rail-open,.p13-rail-open){padding-right:var(--rail-w)}
 }
-aside > * { flex: 0 0 auto; }
-
-aside header {
-  padding: var(--sp-4) var(--sp-4) var(--sp-3);
-  border-bottom: 1px solid var(--line);
-  position: sticky; top: 0; z-index: 2;
-  /* 滚动时盖住下面的内容。用渐变而不是纯色：纯色会和下方内容"切"得太硬，
-     加一层从亮到暗的过渡，滚上去的消息会自然淡出。 */
-  background: linear-gradient(180deg, #1a212b, var(--panel) 72%);
-  box-shadow: var(--bevel);
+@media(max-width:1050px){
+  :root{--aside-w:228px;--gutter:20px}
+  .room-path{display:none}
+  main #job-meta{gap:6px}
+  .chat-prefs{gap:8px}
+  .compose-tools{flex-wrap:wrap}
+  #p12-disc-opts{order:2;width:100%}
 }
-aside h1 {
-  font-size: var(--fs-lg); margin: 0 0 var(--sp-1);
-  font-weight: 650; letter-spacing: .2px;
+@media(max-width:760px){
+  :root{--gutter:14px;--rail-w:min(100vw,390px)}
+  body{display:flex;flex-direction:column;min-height:0}
+  main{flex:1;min-height:0}
+  #sidebar{flex:none;max-height:65dvh;overflow-y:auto;padding:0 12px;background:#fff;border-bottom:1px solid var(--line);border-right:0}
+  #sidebar:not(.expanded)>:not(header){display:none!important}
+  #sidebar>header{height:55px;gap:9px;position:sticky;top:0;z-index:5;background:white}
+  #sidebar>header .brand{width:30px;height:30px}
+  h1{font-size:18px;letter-spacing:-.6px}
+  #members-toggle{display:flex;margin-left:auto;font-size:12px;min-height:32px;padding:6px 10px}
+  #sidebar .workspace-card{margin:6px 0}
+  #sidebar #agents{flex:none}
+  #sidebar .p14-rm{opacity:1;width:32px;height:32px}
+  #room-actions{display:grid!important;grid-template-columns:1fr 1fr;gap:3px;margin:5px 0;padding-bottom:12px}
+  #sidebar #room-actions button{font-size:12px;padding:6px;gap:6px}
+  main #job-bar{min-height:52px;padding:8px 12px;gap:6px;flex-wrap:wrap}
+  main #job-name{display:none}
+  main #job-count{padding:3px 6px;font-size:11px}
+  main #job-bar button{font-size:12px;min-height:33px;padding:6px 9px;gap:4px;border-radius:8px}
+  main #job-bar .ui-icon{width:15px;height:15px}
+  main #job-progress{padding:7px var(--gutter)}
+  #log{padding:12px var(--gutter)}
+  .turn {gap:9px;padding:8px 0}
+  .turn .av{width:30px;height:30px;font-size:11px;border-radius:10px}
+  .turn .txt{font-size:14.5px;line-height:1.75}
+  .turn.human .txt{padding:9px 12px}
+  .turn .who{gap:3px 6px}
+  #welcome{padding:12px 20px}
+  .crew-art{width:min(238px,55vw);margin-bottom:8px}
+  #welcome-title{font-size:23px}
+  #welcome-hint{font-size:13.5px;margin:8px 0 16px}
+  #welcome .job-welcome-actions{gap:8px}
+  #welcome button {font-size:13px;padding:9px 14px;min-height:40px}
+  #welcome-tip{margin-top:9px;font-size:12px}
+  main footer{padding:4px 0 max(5px,env(safe-area-inset-bottom));width:calc(100% - 16px)}
+  .composer{padding:11px;border-radius:16px}
+  #input{font-size:16px;min-height:40px;max-height:20dvh}
+  #p12-bar .p12-seg button{padding:0 9px;font-size:12px}
+  .compose-tools{gap:5px;flex-wrap:wrap;margin-top:5px}
+  #send,#stop{padding:6px 10px;font-size:13px;min-height:34px;height:34px}
+  .chat-prefs{order:4;width:100%;padding:3px 0 0 2px;font-size:12px;gap:14px}
+  .chat-prefs:has(label[style*="display: none"]){display:none}
+  #rounds{width:40px;height:24px}
+  .bar{min-height:22px;padding:3px 6px;font-size:11px;flex-wrap:wrap}
+  .key-hint{display:none}
+  #mode-slot:has(.on#p12-disc){display:contents}
+  #p12-bar:has(.on#p12-disc){display:contents}
+  #p12-disc-opts{order:4;width:100%}
+  #p2-panel .p2-track{gap:1px;font-size:11px}
+  #p2-panel .p2-chip{padding:2px}
+  #p2-panel .p2-stop{white-space:normal}
+  main #p2-panel{padding:4px;max-height:14dvh;overflow:auto}
 }
-aside .sub { font-size: var(--fs-xs); color: var(--dim2); word-break: break-all; line-height: 1.5; }
-
-/* agent 列表：侧栏唯一会让位的部分——它自己滚，把其它行固定住 */
-.agents {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start;
-  padding: var(--sp-3); display: grid; gap: 2px;
+@media (max-width:362px){
+  main:has(#job-progress:not([hidden])) #job-team .ui-icon,#stop svg{display:none}
+  #job-count::before{display:none}
+  #job-bar #job-meta:has(+ #job-team + #job-detail:not([hidden])) #job-count{font-size:0;gap:0;padding:0}
+  #p12-bar .p12-seg button{padding:0 7px}
 }
-
-.agent {
-  display: flex; gap: var(--sp-3);
-  padding: var(--sp-3);
-  border-radius: var(--r-md);
-  cursor: pointer; align-items: flex-start;
-  transition: background .12s var(--ease), border-color .12s var(--ease), box-shadow .16s var(--ease);
-  border: 1px solid transparent;
-}
-.agent:hover {
-  background: var(--panel2);
-  box-shadow: var(--bevel), 0 2px 10px #00000033;
-}
-.agent.on { background: var(--panel2); border-color: var(--line); box-shadow: var(--bevel); }
-.agent .dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  margin-top: 6px; flex: none;
-  /* color 由 JS 设成和背景一样，于是 currentColor 就是状态色，
-     光晕直接跟着状态走（在线绿、发言橙、出错红），不用再写三份。 */
-  box-shadow: 0 0 0 3px #00000040, 0 0 9px currentColor;
-}
-.agent .meta { min-width: 0; flex: 1; display: grid; gap: 2px; }
-.agent .nm {
-  font-weight: 650; font-size: var(--fs-md); line-height: 1.4;
-  color: var(--c, var(--text));
-}
-.agent .hint {
-  font-size: var(--fs-xs); color: var(--dim2);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-/* G4：模型名本身就是一个按钮。以前它只是侧栏上一行读死的说明文字，
-   想换模型得自己去抽屉里翻——最高频的操作不该藏最深。 */
-.agent .mchip {
-  display: inline-block; max-width: 100%;
-  font: inherit; font-family: Consolas, "Cascadia Mono", monospace;
-  color: var(--dim); background: none;
-  border: 1px solid var(--line); border-radius: var(--r-sm);
-  padding: 0 6px; cursor: pointer;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  vertical-align: middle;
-}
-.agent .mchip:hover { color: var(--accent); border-color: var(--accent); }
-.agent .rs {
-  display: inline-block; margin-left: 6px;
-  font-size: var(--fs-xs); color: var(--ok);
-}
-/* 存过会话但没接回来：不是错误（它照样能用），是"它不记得前文"的提醒，
-   所以用警告色而不是红。原因在 title 里。 */
-.agent .rs.lost { color: var(--warn); cursor: help; }
-.agent .st { font-size: var(--fs-xs); }
-.agent .idx {
-  font-size: var(--fs-xs); color: var(--dim2);
-  border: 1px solid var(--line); border-radius: var(--r-sm);
-  padding: 0 6px; margin-top: 3px; flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 侧栏底部动作区 */
-.aside-actions {
-  padding: var(--sp-3);
-  border-top: 1px solid var(--line);
-  display: grid; gap: var(--sp-2);
-  /* 不再是 sticky：它现在真的在 flex 列末尾，不需要靠 sticky 抢位置。
-     旧版的 sticky 会盖住展开的面板（实测 p16 表格 383px 被压在按钮下）。 */
-  flex: 0 0 auto;
-  background: linear-gradient(180deg, var(--panel), #131820);
-  box-shadow: var(--bevel);
-}
-.aside-actions button { width: 100%; text-align: left; }
-.aside-actions #rail-btn { color: var(--accent); border-color: #6ea8fe55; }
-.aside-actions #rail-btn:hover { background: #6ea8fe1a; }
-
-/* ---------- 4. 消息流 ---------- */
-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-
-#log {
-  flex: 1; overflow-y: auto;
-  padding: var(--sp-6) var(--sp-7) var(--sp-4);
-  scroll-behavior: smooth;
-}
-
-.turn {
-  position: relative;
-  display: flex; gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-4);
-  margin-bottom: 10px;
-  border-radius: var(--r-lg);
-  border: 1px solid transparent;
-  /* 顶部 4% 白到透明的渐变 = 一层薄薄的"受光面"。
-     没有它，卡片和背景一样黑，看起来就只是把文字挪了挪位置。 */
-  background: linear-gradient(180deg, #ffffff07, #ffffff02);
-  box-shadow: var(--bevel);
-  transition: background .16s var(--ease), border-color .16s var(--ease);
-  animation: in .2s var(--ease);
-  max-width: 980px;                  /* 行长上限：太宽会难读 */
-}
-
-/* 左侧色条 = 谁在说话。只用 3px，但把发言人和颜色绑在了一起：
-   以前颜色只在 34px 的头像里，扫读时根本抓不到。 */
-.turn::before {
-  content: '';
-  position: absolute; left: 0; top: 14px; bottom: 14px;
-  width: 3px; border-radius: 0 var(--r-full) var(--r-full) 0;
-  background: var(--c, var(--accent));
-  opacity: .5;
-  transition: opacity .16s var(--ease), top .16s var(--ease), bottom .16s var(--ease);
-}
-
-.turn:hover {
-  background: linear-gradient(180deg, #ffffff0c, #ffffff04);
-  border-color: var(--line);
-}
-.turn:hover::before { opacity: 1; }
-
-@keyframes in { from { opacity: 0; transform: translateY(6px); } }
-
-/* 人类发言：整块染色，而不是在文字外面再套一个框。
-   以前是 .human .txt 加底色+左边框，卡片化之后会变成"框中框"，所以搬到卡片层。 */
-.turn.human {
-  background: linear-gradient(180deg, #1f6feb26, #1f6feb0e);
-  border-color: #1f6feb33;
-}
-.turn.human:hover { border-color: #1f6feb66; }
-
-.turn.err { border-color: #ff7b7240; background: linear-gradient(180deg, #ff7b7214, #ff7b7206); }
-
-.av {
-  width: 34px; height: 34px; border-radius: var(--r-md); flex: none;
-  display: grid; place-items: center;
-  font-size: var(--fs-sm); font-weight: 700; color: #0b0f16;
-  /* background-color 由 JS 内联给（说话人颜色），这里叠一层斜向渐变做球面感，
-     再加内高光 + 外发光：纯色方块看着像贴纸，有明暗才像"头像"。 */
-  background-image: linear-gradient(150deg, #ffffff5c, #ffffff00 52%, #00000045);
-  box-shadow:
-    var(--bevel),
-    0 2px 8px #00000055,
-    0 0 14px -4px var(--c, var(--accent));
-  text-shadow: 0 1px 0 #ffffff33;
-}
-.body { min-width: 0; flex: 1; }
-
-.who {
-  font-size: var(--fs-sm); margin-bottom: var(--sp-2);
-  display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap;
-}
-.who .nm { font-weight: 700; color: var(--c, var(--text)); letter-spacing: .1px; }
-.who .tm, .who .tk { color: var(--dim2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-/* G4：每句话的模型戳。等宽字体是因为模型 id 里有 / 和 : ——
-   用正文字体的话「agent2api/GLM-5.3-Flash」和「custom:kimi-k3-max」看着像同一串。 */
-.who .mdl {
-  color: var(--dim); font-size: var(--fs-xs);
-  font-family: Consolas, "Cascadia Mono", monospace;
-  border: 1px solid var(--line); border-radius: var(--r-sm);
-  padding: 0 5px;
-}
-.who .slow { color: var(--warn); font-size: var(--fs-xs); }
-/* P18：首字耗时。刻意比 .tk 淡、比 .slow 显眼度低——它是诊断信息，
-   不是每句都要看的重点；「慢」的判定仍然只看总耗时。 */
-.who .firsttok {
-  color: var(--dim); font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
-  border-left: 1px solid var(--line); padding-left: var(--sp-2);
-}
-
-.txt { white-space: pre-wrap; word-break: break-word; }
-.txt code {
-  background: #00000055; padding: 2px 6px; border-radius: var(--r-sm);
-  font-family: Consolas, "Cascadia Mono", monospace;
-  font-size: .92em;
-}
-.txt pre {
-  background: #00000055; padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--r-md); overflow-x: auto;
-  border: 1px solid var(--line); font-size: .92em; line-height: 1.6;
-}
-
-/* 人类发言的底色已上移到 .turn.human（卡片层）。
-   原来这里给 .txt 加底+左边框，卡片化之后会套成两层框，所以去掉。 */
-.err .txt { color: var(--err); }
-
-/* 工具调用胶囊 */
-.tools { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: var(--sp-2) 0 0; }
-.tool {
-  font-size: var(--fs-xs); color: var(--dim);
-  border: 1px solid var(--line); border-radius: var(--r-full);
-  padding: 2px 10px; background: var(--panel);
-}
-.tool.running { border-color: var(--warn); color: var(--warn); }
-.tool.completed { border-color: var(--ok); color: var(--ok); }
-.tool.failed { border-color: var(--err); color: var(--err); }
-
-.typing { color: var(--dim2); font-size: var(--fs-sm); }
-.elapsed { color: var(--warn); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.caret {
-  display: inline-block; width: 7px; height: 15px; background: var(--accent);
-  animation: blink .9s steps(1) infinite; vertical-align: -2px; margin-left: 3px;
-}
-@keyframes blink { 50% { opacity: 0; } }
-
-/* ---------- 5. 输入区 ---------- */
-footer {
-  border-top: 1px solid var(--line);
-  padding: var(--sp-4) var(--sp-5) var(--sp-4);
-  background: linear-gradient(180deg, var(--panel), #131820);
-  box-shadow: inset 0 1px 0 #ffffff0a, 0 -8px 24px -16px #00000080;
-}
-.row { display: flex; gap: var(--sp-2); align-items: flex-end; max-width: 1100px; }
-textarea {
-  flex: 1; background: var(--bg); color: var(--text);
-  border: 1px solid var(--line); border-radius: var(--r-md);
-  padding: var(--sp-3) var(--sp-4); resize: none; font: inherit;
-  max-height: 220px; min-height: 46px; outline: none;
-  transition: border-color .12s var(--ease), box-shadow .16s var(--ease), background .16s var(--ease);
-}
-textarea:hover { border-color: #3a4553; }
-/* 焦点不要只换边框颜色：加一圈柔和外发光，输入区才"亮起来"，
-   一眼能看出焦点在哪。 */
-textarea:focus {
-  border-color: var(--accent);
-  background: #0b0f16;
-  box-shadow: 0 0 0 3px #6ea8fe26, 0 0 22px -6px #6ea8fe5c;
-}
-button {
-  background: var(--panel2); color: var(--text); border: 1px solid var(--line);
-  border-radius: var(--r-md); padding: 10px 16px;
-  cursor: pointer; font: inherit; font-size: var(--fs-sm);
-  transition: border-color .12s var(--ease), color .12s var(--ease), background .12s var(--ease);
-}
-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-button:disabled { opacity: .45; cursor: not-allowed; }
-button.primary {
-  background: linear-gradient(180deg, #3b8ef8, #1f6feb);
-  border-color: #4a97ff; color: #fff; font-weight: 600;
-  padding: 10px 22px;
-  box-shadow: var(--bevel), 0 4px 16px -4px #1f6feb99;
-  transition: filter .12s var(--ease), box-shadow .16s var(--ease), transform .08s var(--ease);
-}
-button.primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #4f9cff, #2b7ef0); color: #fff;
-  box-shadow: var(--bevel), 0 6px 22px -4px #1f6febb3;
-}
-button.primary:active:not(:disabled) { transform: translateY(1px); }
-
-.bar {
-  display: flex; gap: var(--sp-4); align-items: center;
-  margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--dim);
-  max-width: 1100px; flex-wrap: wrap;
-}
-.bar label { display: flex; gap: var(--sp-1); align-items: center; }
-.bar input[type=number] {
-  width: 54px; background: var(--bg); color: var(--text);
-  border: 1px solid var(--line); border-radius: var(--r-sm);
-  padding: 4px 6px; font: inherit;
-}
-.bar .sp { flex: 1; }
-#saved { color: var(--ok); font-size: var(--fs-xs); }
-
-/* ---------- 6. 浮层与卡片 ---------- */
-#perm {
-  position: fixed; inset: 0; background: #000000aa; display: none;
-  place-items: center; z-index: 50; backdrop-filter: blur(3px);
-}
-#perm.show { display: grid; }
-.card {
-  background: var(--panel); border: 1px solid var(--line);
-  border-radius: var(--r-lg); padding: var(--sp-5) var(--sp-5);
-  max-width: 520px; width: calc(100% - 40px);
-  box-shadow: var(--shadow-3);
-}
-.card h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-md); }
-.card p { color: var(--dim); font-size: var(--fs-base); margin: 0 0 var(--sp-4); }
-.card .opts { display: flex; flex-direction: column; gap: var(--sp-2); }
-.card .opts button { text-align: left; }
-.badge {
-  font-size: var(--fs-xs); padding: 2px 8px;
-  border-radius: var(--r-full); border: 1px solid var(--line);
-}
-
-/* ---------- 7. 面板停靠 ----------
-   右侧原来有两块 fixed 面板各自写死 right:0（P7 活动 300px、P13 健康 360px），
-   两块同时展开时正文只剩 596px 宽（1536px 屏），这是"密集"的主因。
-
-   规则改为：
-     a) 统一宽度 var(--rail-w)，两块互斥（由 p17-shell.js 保证只有一块展开）
-     b) 不论展开几块，正文只让出一栏的宽度
-     c) 竖排 tab 叠在一条线上，不互相盖住
-*/
-body.p7-rail-open { padding-right: var(--rail-w); }
-body.p13-rail-open { padding-right: var(--rail-w); }
-body.p13-rail-open.p7-rail-open { padding-right: var(--rail-w); }  /* 互斥兜底 */
-
-#p7-audit, #p13-panel { width: var(--rail-w) !important; }
-
-/* 两块 tab 都在右侧竖排。给它们错开 top，避免重叠 */
-#p7-aud-tab { top: calc(50% - 46px) !important; }
-#p13-tab { top: calc(50% + 18px) !important; }
-
-/* 收起时平移一栏宽度（不是自身宽度），否则会停在另一块面板上面 */
-#p7-audit.p7-collapsed { transform: translateX(var(--rail-w)); }
-#p13-panel.p13-hide { transform: translateX(var(--rail-w)); }
-
-/* 侧栏分区的折叠样式（由 p17-shell.js 给 #p1-config / #p3-skills 加外壳） */
-.shell-sec { border-top: 1px solid var(--line); }
-.shell-sec > summary {
-  list-style: none; cursor: pointer; user-select: none;
-  padding: var(--sp-3) var(--sp-4);
-  font-size: var(--fs-sm); color: var(--dim);
-  display: flex; align-items: center; justify-content: space-between;
-  transition: color .12s var(--ease), background .12s var(--ease);
-}
-.shell-sec > summary::-webkit-details-marker { display: none; }
-.shell-sec > summary:hover { color: var(--text); background: var(--panel2); }
-.shell-sec > summary::after {
-  content: "▸"; font-size: 10px; opacity: .7;
-  transition: transform .15s var(--ease);
-}
-.shell-sec[open] > summary::after { transform: rotate(90deg); }
-.shell-sec > .shell-sec-body { padding: 0 var(--sp-3) var(--sp-3); }
-
-/* 「添加 agent」表单：P14 用 hidden 属性折叠，但它自己的 .p14-body{display:grid}
-   是作者样式，压过浏览器 UA 的 [hidden]{display:none} —— 于是 5 个输入框常驻侧栏，
-   点标题也收不起来。这条把 hidden 的语义补回来（#id[hidden] 优先级更高）。 */
-#p14-body[hidden] { display: none; }
-
-/* ---------- 7.6 右侧抽屉：配置 / 技能 / 算力 ----------
-   原来这三块塞在侧栏的 <details> 里，展开就把侧栏撑爆、被底部按钮盖住。
-   现在统一收进一个贴右边缘的抽屉，用顶部分页切换。
-   抽屉和 P7 活动 / P13 健康两个浮层互斥（都贴右边缘，同开会重叠）。 */
-#rail {
-  position: fixed; top: 0; right: 0; bottom: 0;
-  width: var(--rail-w);
-  display: flex; flex-direction: column;
-  background: linear-gradient(180deg, #171d26, var(--panel));
-  border-left: 1px solid var(--line);
-  box-shadow: -28px 0 56px -28px #000000b8;
-  transform: translateX(100%);
-  transition: transform .22s var(--ease);
-  z-index: 40;
-}
-body.rail-open #rail { transform: none; }
-body.rail-open { padding-right: var(--rail-w); }
-
-.rail-head {
-  display: flex; align-items: center; gap: var(--sp-2);
-  padding: var(--sp-3);
-  border-bottom: 1px solid var(--line);
-  box-shadow: var(--bevel);
-  flex: 0 0 auto;
-}
-.rail-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; }
-.rail-tab {
-  flex: 1; padding: 6px 8px; border-radius: var(--r-sm);
-  background: transparent; border: 1px solid transparent;
-  color: var(--dim); font-size: var(--fs-sm); font-weight: 500;
-}
-.rail-tab:hover:not(.on) { color: var(--text); background: #ffffff0a; border-color: transparent; }
-.rail-tab.on {
-  color: var(--text);
-  background: linear-gradient(180deg, #ffffff14, #ffffff06);
-  border-color: var(--line); box-shadow: var(--bevel);
-}
-.rail-close {
-  flex: none; width: 28px; height: 28px; padding: 0;
-  border-radius: var(--r-sm); color: var(--dim); font-size: 13px; line-height: 1;
-}
-.rail-close:hover { color: var(--text); border-color: var(--line); }
-
-.rail-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-3); }
-.rail-pane { display: none; }
-.rail-pane.on { display: block; }
-.rail-empty { color: var(--dim2); font-size: var(--fs-sm); padding: var(--sp-4) 0; }
-
-/* 这三个面板原来按"侧栏里的小块"设计，自带高度上限和内部滚动。
-   抽屉有整屏高度，解除限制，让它们自己长。 */
-#rail .p1-config,
-#rail .p3-panel,
-#rail #p3-skills,
-#rail #p16-perf { max-height: none; overflow: visible; }
-
-/* P7 活动 / P13 健康 的侧边标签是 z-index 41，在抽屉之上。抽屉开着时
-   把它们挪到抽屉左边缘：既不遮住抽屉内容，又还能点（点了会自动收起抽屉）。 */
-body.rail-open #p7-aud-tab,
-body.rail-open #p13-tab {
-  right: var(--rail-w);
-  transition: right .22s var(--ease);
-}
-
-/* ---------- 7.5 细节抛光（2026-11-04） ---------- */
-
-/* 选中文字：默认的深蓝在深色底上几乎看不出来，选了半天不知道选中了啥 */
-::selection { background: #6ea8fe45; color: #fff; }
-
-/* 工具调用胶囊：原来只是描边，悬停也没反应，在消息里像贴纸。
-   给一点底色和微光，让它读起来是"一个可标记的状态"。 */
-.tool {
-  background: linear-gradient(180deg, #ffffff0a, #ffffff03);
-  box-shadow: var(--bevel);
-  transition: border-color .12s var(--ease), background .12s var(--ease);
-}
-.tool:hover { background: #ffffff0f; }
-.tool.running { background: linear-gradient(180deg, #ffb86c1f, #ffb86c08); }
-.tool.completed { background: linear-gradient(180deg, #7ee7871a, #7ee78706); }
-.tool.failed { background: linear-gradient(180deg, #ff7b721f, #ff7b7208); }
-
-/* 徽章同理：让状态色有存在感，但不刺眼 */
-.badge { background: linear-gradient(180deg, #ffffff08, #ffffff02); box-shadow: var(--bevel); }
-
-/* 行内代码块：纯黑底在深色卡片上会"挖个洞"，改成半透明白更融 */
-.txt code { background: #ffffff12; border: 1px solid #ffffff0f; }
-.txt pre { background: #00000045; box-shadow: var(--bevel); }
-
-/* ---------- 8. 窄屏降级 ---------- */
-@media (max-width: 1280px) {
-  :root { --aside-w: 260px; --rail-w: 300px; }
-  #log { padding: var(--sp-5) var(--sp-5) var(--sp-3); }
-}
-@media (max-width: 980px) {
-  /* 窄屏时右侧面板改为整屏覆盖，不再挤压聊天区 */
-  body.p7-rail-open, body.p13-rail-open,
-  body.p13-rail-open.p7-rail-open { padding-right: 0; }
-  #p7-audit, #p13-panel { width: min(88vw, var(--rail-w)) !important; }
-}
-
-/* ---------- 9. 侧栏横向收敛 ----------
-   侧栏是 260~300px 的窄容器，而里面的表格（P16 算力对比）自然宽度 352px。
-   实测：不收敛时 aside.scrollWidth 比 clientWidth 大 113px，
-   整个 aside 出现横向滚动条，把纵向滚动条挤到看不见的位置。
-
-   这里不改那些面板文件（它们是不同轮次交付的，还在各自演进），
-   只在外壳层做两件事：
-     a) 侧栏自己不许横向滚
-     b) 表格类宽内容自己在块内横滚
-   这是"响应式表格"的标准做法：table 变 block 后保留自身布局并局部滚动。 */
-aside { overflow-x: hidden; }
-aside > * { min-width: 0; max-width: 100%; }
-
-aside table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  white-space: nowrap;
-}
-aside .shell-sec-body,
-aside .p1-config,
-aside .p16-body {
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

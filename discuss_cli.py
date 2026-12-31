@@ -2,6 +2,7 @@
 
     python -m core.discussion --method standard "问题"
     python discuss_cli.py --method oxford --trace "远程办公好不好"
+    python discuss_cli.py --channel review "这个方案该不该做"   # 换间房跑
 
 ## 为什么从 core/discussion.py 搬出来
 
@@ -33,7 +34,7 @@ import room as R  # noqa: E402
 
 
 async def run(args: argparse.Namespace) -> int:
-    r = R.Room(ROOT)
+    r = R.Room(ROOT, args.channel)
     await r.connect_all()
     await r.say_human(args.topic)
 
@@ -60,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
                     choices=["standard", "advocate", "oxford"])
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--speakers", nargs="*")
+    # 讨论也要能选房间：一间房一份 cwd + 一份历史，默认房跑评审会把记录写错目录。
+    ap.add_argument("--channel", default="", help="进 config.json 里哪间房（空 = 第一项/默认房）")
     ap.add_argument("--trace", action="store_true",
                     help="结束时打印每轮交锋的相似度轨迹 JSON（标定 no_progress 用）")
     ap.add_argument("--threshold", type=float, default=None,

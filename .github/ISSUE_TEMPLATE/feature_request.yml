@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        先看一眼 README 的「还没做」和 CONTRIBUTING 的「欢迎的 PR」——
-        有些东西已经在计划里了，直接在那儿补充想法更快。
+        请先查看[手册中的待办方向](https://github.com/ovo-pwp/acp-room/blob/main/docs/GUIDE.md#还没做欢迎-pr)和[欢迎的 PR](https://github.com/ovo-pwp/acp-room/blob/main/CONTRIBUTING.md#欢迎的-pr)。
+        如果已有相关议题，可直接在那里补充使用场景和复现步骤。
 
   - type: dropdown
     id: kind
@@ -27,7 +27,7 @@ body:
     attributes:
       label: 你遇到的具体问题
       description: 先讲故事，别先说方案。「我想要 X 功能」通常不如「我每次都要手动做 Y」有用。
-      placeholder: 每次重启服务，新加的 agent 都得重新点一次「连接全部」，否则状态是未连接。
+      placeholder: 我经常要比较不同日期的两份作业，目前需要来回切换查看结果。
     validations:
       required: true
 

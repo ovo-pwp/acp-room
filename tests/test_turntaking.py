@@ -231,3 +231,52 @@ def test_轮询计数与空正文计数互不干扰():
         max_per_agent=9, tried={"pi": 0, "omp": 2, "x": 0})
     assert step is not None and step.speaker == "x"
 
+
+# ---------------------------------------------------------------- 叫醒上限（A3）
+
+def test_叫醒到位后不再被同类的下一句选中():
+    """A@B、B@A 这种只靠点名驱动的循环，attempts 每圈只涨 1，兜不住。
+    叫醒那条边到位之后就把它移出候选。"""
+    step = next_speaker(last_text="@omp 你怎么看", last_speaker="pi", roster=R,
+                        spoke={"pi": 1, "omp": 1, "claude": 1, "codex": 1},
+                        attempts={"pi": 1, "omp": 2, "claude": 1, "codex": 1},
+                        max_per_agent=9, wakes={"omp": 3}, max_wakes=3)
+    assert step is None
+
+
+def test_叫醒上限和尝试上限说的是两件事():
+    """detail 里要写清是哪条线拦的——放宽错了那条，下一场照样绕。"""
+    step = next_speaker(last_text="@omp 你怎么看", last_speaker="pi", roster=R,
+                        spoke={"pi": 1, "omp": 1, "claude": 0, "codex": 1},
+                        attempts={"pi": 1, "omp": 2, "claude": 1, "codex": 1},
+                        max_per_agent=9, wakes={"omp": 2}, max_wakes=2)
+    assert step is not None and step.speaker == "claude"
+    assert "已被同类的点名叫醒" in step.detail and "上限 2" in step.detail
+
+    step2 = next_speaker(last_text="@omp 你怎么看", last_speaker="pi", roster=R,
+                         spoke={"pi": 1, "omp": 3, "claude": 0, "codex": 1},
+                         attempts={"pi": 1, "omp": 3, "claude": 1, "codex": 1},
+                         max_per_agent=3, wakes={}, max_wakes=2)
+    assert "已达上限 3" in step2.detail
+
+
+def test_人排的队伍不受叫醒上限管():
+    """pending 是人的决定：它已经点过名了，预算不能替他改名单。"""
+    step = next_speaker(last_text="随便一句", last_speaker="pi", roster=R,
+                        spoke={"pi": 1}, attempts={"pi": 1, "omp": 0},
+                        max_per_agent=3, pending=["omp"],
+                        wakes={"omp": 9}, max_wakes=3)
+    assert step is not None and step.speaker == "omp"
+    assert step.reason == "addressed"
+
+
+def test_不设叫醒上限时行为和以前完全一致():
+    """`max_wakes=0` 是默认值，也是 config 里显式写 0 的意思。
+    这条钉住"新加的过滤器不该改变老语义"。"""
+    for wakes in ({}, {"omp": 99}):
+        step = next_speaker(last_text="@omp 你怎么看", last_speaker="pi", roster=R,
+                            spoke={"pi": 1, "omp": 1, "claude": 1, "codex": 1},
+                            attempts={"pi": 1, "omp": 1, "claude": 1, "codex": 1},
+                            max_per_agent=3, wakes=wakes, max_wakes=0)
+        assert step is not None and step.speaker == "omp"
+

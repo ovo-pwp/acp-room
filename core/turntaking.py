@@ -140,7 +140,9 @@ def next_speaker(*, last_text: str, last_speaker: str,
                  attempts: dict[str, int] | None = None,
                  max_per_agent: int = 3,
                  pending: Sequence[str] = (),
-                 tried: dict[str, int] | None = None) -> Step | None:
+                 tried: dict[str, int] | None = None,
+                 wakes: dict[str, int] | None = None,
+                 max_wakes: int = 0) -> Step | None:
     """决定下一个发言人。返回 None 表示本场结束。
 
     ## 三个计数器的区别（这里是关键）
@@ -151,6 +153,12 @@ def next_speaker(*, last_text: str, last_speaker: str,
 
     `attempts` 用来兜底防死循环（被点名的人一直 wait 会被反复选中）；
     `spoke` 用来判断"谁还没开过场"。
+
+    `wakes` + `max_wakes`（缺省 = 不限）是第四条边：某个 agent 被**同类的点名**
+    叫醒了几次。`attempts` 是所有选中次数（含补位、含人点名），拦不住
+    "A@B、B@A" 这种只被点名驱动的循环——它每圈只涨 1，上限 3 得绕三圈才停，
+    而每一圈都是真金白银的模型请求。叫醒上限到点后，那个人仍然可以被**人**选中
+    （`pending` 那条最优先，人不被预算拦），只是不再被同类的下一句话拖着走。
 
     ## 补位规则的修正（实测踩过）
 
@@ -172,6 +180,10 @@ def next_speaker(*, last_text: str, last_speaker: str,
     def can(a: str) -> bool:
         return a in ids and attempts.get(a, 0) < max_per_agent
 
+    def woken_out(a: str) -> bool:
+        """它被同类的点名叫醒到位了。`pending` 不受这条管：那是人下的名单。"""
+        return max_wakes > 0 and (wakes or {}).get(a, 0) >= max_wakes
+
     # 0. 调用方排的队最优先（人已经点过名了，不要替他改）
     for a in pending:
         if can(a):
@@ -179,10 +191,13 @@ def next_speaker(*, last_text: str, last_speaker: str,
 
     # 1. 上一句在跟谁说话 —— 自由发言的主驱动
     who = parse_addressee(last_text, roster, speaker=last_speaker)
-    if who and can(who):
+    if who and can(who) and not woken_out(who):
         return Step(who, "addressed", f"上一句在跟 {who} 说话")
     detail_limit = ""
-    if who:
+    if who and woken_out(who) and can(who):
+        detail_limit = (f"{who} 已被同类的点名叫醒 {(wakes or {}).get(who, 0)} 次"
+                        f"（上限 {max_wakes}），不再往下传，改看还有谁没开过场")
+    elif who:
         detail_limit = f"{who} 已达上限 {max_per_agent}，改看还有谁没开过场"
 
     # 2. 补位：只找**本场还没真正说过话**的人
@@ -297,16 +312,21 @@ def next_step(*, last_text: str, last_speaker: str,
               attempts: dict[str, int] | None = None,
               max_per_agent: int = 3,
               tried: dict[str, int] | None = None,
-              pending: Sequence[str] = ()) -> TurnBatch | None:
+              pending: Sequence[str] = (),
+              wakes: dict[str, int] | None = None,
+              max_wakes: int = 0) -> TurnBatch | None:
     """这一步该哪些人说话。返回 None = 本场结束。
 
     规则还是 `next_speaker` 那三条（点名 / 补位 / 都开过场就结束），只是把
     "一句 @ 到多个人" 单独抬成一步并行 —— 判定全在纯函数里，不调模型、可测、可解释。
+
+    成批时同样过滤叫醒上限：一句 @ 到三个人里有一个已经传不动了，就让它掉出这批，
+    剩下两个照旧并行（而不是把整批作废 —— 那是人的话头，不该被预算掐掉）。
     """
     step = next_speaker(
         last_text=last_text, last_speaker=last_speaker, roster=roster,
         spoke=spoke, attempts=attempts, max_per_agent=max_per_agent,
-        tried=tried, pending=pending)
+        tried=tried, pending=pending, wakes=wakes, max_wakes=max_wakes)
     if step is None:
         return None
     ids = [i for i, _ in roster]
@@ -314,7 +334,8 @@ def next_step(*, last_text: str, last_speaker: str,
     def can(a: str) -> bool:
         return (a in ids
                 and (attempts if attempts is not None else spoke).get(a, 0) < max_per_agent
-                and not (tried or {}).get(a, 0))
+                and not (tried or {}).get(a, 0)
+                and not (max_wakes > 0 and (wakes or {}).get(a, 0) >= max_wakes))
 
     # 只有"上一句真的 @ 了至少两个人"才成批。补位/接话一律一步一个人。
     # `pending` 非空时更不成批：那是调用方（人点名 / @all）已经排好队了，

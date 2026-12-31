@@ -109,6 +109,7 @@
       p.classList.toggle('on', p.dataset.pane === key);
     });
     try { localStorage.setItem(PANEL_KEY, key); } catch (e) { /* 隐私模式 */ }
+    document.dispatchEvent(new Event('p17:tab'));
     // 面板可能在被隐藏时渲染过（宽度 0），切回来重新量一次。
     window.dispatchEvent(new Event('resize'));
   }
@@ -117,15 +118,15 @@
     return document.body.classList.contains('rail-open');
   }
 
-  function setRail(on) {
+  function setRail(on, key) {
     buildRail();
     document.body.classList.toggle('rail-open', !!on);
     try { localStorage.setItem(RAIL_KEY, on ? '1' : '0'); } catch (e) { /* ignore */ }
     if (on) {
       // 抽屉和 P7/P13 浮层互斥：它们都贴右边缘，一起开必然重叠
       closeOverlays();
-      showTab(activeTab);
-    }
+      showTab(key || activeTab);
+    } else document.dispatchEvent(new Event('p17:tab'));
   }
 
   function closeOverlays() {
@@ -300,11 +301,11 @@
   // 外壳的其它交互都还是自己管，这里只是把 setRail + showTab 拼一下。
   window.P17Shell = {
     openPanel: function (key) {
-      setRail(true);
-      showTab(key);
+      setRail(true, key); // 直接打开目标页，避免顺便加载上次的标签页
       collect();          // 面板可能还没搬进来（p1-config 是异步建的）
     },
-    isOpen: isRailOpen
+    isOpen: isRailOpen,
+    isVisible: function (key) { return isRailOpen() && activeTab === key; }
   };
 
   if (document.readyState === 'loading') {

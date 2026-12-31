@@ -54,7 +54,10 @@
     }
   ],
   "cwd": ".",
+  "channels": [],
+  "_channels_doc": "多房间。留空数组 = 只有一间默认房，行为和加了这行之前完全一致（历史仍写在 data/<room 或 main>）。要分房就写成数组，每项形如 {\"id\": \"work\", \"name\": \"写代码\", \"agents\": [\"claude\", \"codex\"], \"cwd\": \"src\", \"instructions\": \"这间房只谈代码，不给生活建议\", \"conversation\": {\"run_budget_seconds\": 30}}。规则只有三条：数组第一项是启动默认房；agents 是顶层名册的**子集**（顺序按顶层，写不存在的人界面会告警），留空 = 全员；conversation 只覆盖写了的那几项，其余继承顶层。cwd 决定 agents 改哪个项目，instructions 会追加到每轮提示词的「这间房的规则」里，历史/会话/审计各自存 data/<id>/ 互不串。进哪间房：启动加 --channel work，或跑起来之后点左侧「房间」下拉（POST /api/channel，换房会整页重载）。",
   "turn_timeout": 120,
+  "idle_timeout": 60,
   "parallel_turns": true,
   "discussion": {
     "method": "standard",
@@ -118,10 +121,13 @@
     "targets": []
   },
   "conversation": {
-    "_doc": "mode=free 时顺序由对话决定（上一句点名谁谁接话）；round 是旧的固定轮转。max_per_agent 是单人在一场里的尝试上限，防 A 问 B、B 反问 A 绕圈。run_budget_seconds 是**整场墙钟预算**：步数上限防绕圈，防不住「每步都不超时、加起来四分钟」——实测一句「开报个数」串了 4 分 28 秒。到点就收场并播报谁还没轮到，界面上出「让它继续」。0 = 不设。单轮超时可以按 agent 覆盖（agents[].turn_timeout），实测同一间房 claude 一轮 4.5s、codex 39.8s，一个全局数字要么掐死快的要么管不住慢的。",
+    "_doc": "mode=free 时顺序由对话决定（上一句点名谁谁接话）；round 是旧的固定轮转。max_per_agent 是单人在一场里的尝试上限，防 A 问 B、B 反问 A 绕圈。run_budget_seconds 是**整场墙钟预算**：步数上限防绕圈，防不住「每步都不超时、加起来四分钟」——实测一句「开报个数」串了 4 分 28 秒。到点就收场并播报谁还没轮到，界面上出「让它继续」。0 = 不设。单轮超时可以按 agent 覆盖（agents[].turn_timeout），实测同一间房 claude 一轮 4.5s、codex 39.8s，一个全局数字要么掐死快的要么管不住慢的。idle_timeout 是**活动基**上限（秒）：连续这么久没有任何 session/update 就判卡死并中断，不必等满 turn_timeout；两者正交——慢的该放宽 turn_timeout，挂死的该收紧 idle_timeout，以前只有一把绝对上限时这两种病在审计里长得一模一样（都是一条 ⚠ 超时）。0 = 不设；agents[].idle_timeout 可按家覆盖（长工具型 agent 中间可能几分钟不吐字，对它就该设 0）。max_requests / max_wakes_per_agent / max_executions 是**次数**预算，和时间线正交：一句「开报个数」串 12 步、每步 3 秒，墙钟才 36s、单轮没超时、也没静默，三条时间线一声不响，但那已经是 12 次模型请求 + 几十次工具执行。max_requests 管整场请求总数（到顶就收场，和到点一样点名谁还没轮到，审计事件是 run_requests）；max_wakes_per_agent 只数「被同类的点名叫醒」——人点名不烧这个预算，所以 A@B、B@A 那种每圈只涨一次 attempts 的绕圈会在它这里停，到顶后那个人仍然能被你手动点名；max_executions 数整场工具执行，到顶就中断当前那一轮、之后权限请求一律拒（多数 agent 跑工具不发权限请求，所以计数挂在 tool_call 上而不是只挂闸门）。三条都是 0 = 不设，默认 30/3/40——取宽到正常聊天碰不到，碰到的时候一定是在绕圈。",
     "mode": "free",
     "max_per_agent": 3,
-    "run_budget_seconds": 90
+    "run_budget_seconds": 90,
+    "max_requests": 30,
+    "max_wakes_per_agent": 3,
+    "max_executions": 40
   },
   "agent_memory": {
     "_doc": "G6：把房间的讨论结论推进各 agent 自己的长期记忆文件（Claude 的 ~/.claude/CLAUDE.md、Codex 的 ~/.codex/AGENTS.md、omp 的 ~/.agents/AGENTS.md、pi 的 ~/.pi/agent/AGENTS.md、Hermes 的 memories/MEMORY.md）。auto_promote 只管讨论跑完自动写；界面上那颗按钮不受它管，人按下去本身就是同意。落点是别的程序在用的文件，所以默认关。生效时机是各 agent 的下一次会话，不是现在这一场。targets 可按 id 覆盖：{pi: {path: '~/.pi/agent/AGENTS.md', format: 'markdown'}}，Hermes 用 format=hermes（§ 条目 + 按字的预算）。keep/entry_chars 控制每个落点保几条、每条多少字。",

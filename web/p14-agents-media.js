@@ -18,8 +18,12 @@
   };
 
   // ---------------------------------------------------------------- 附件状态
-  // 待发送的图片。发送成功后清空。
-  const pending = [];
+  let pending = [];
+  let sending = false;
+  window.P14Media = {
+    hasAttachments: () => pending.length > 0,
+    isSending: () => sending
+  };
 
   function renderTray() {
     const tray = $('#p14-tray');
@@ -32,13 +36,21 @@
     tray.style.display = 'flex';
     pending.forEach((a, i) => {
       const box = el('div', 'p14-thumb');
-      const img = el('img');
-      img.src = a.url;
-      img.alt = a.name || a.id;
+      if (a.file) {
+        const retry = el('button', 'p14-retry', a.error ? '重试' : '上传中');
+        retry.disabled = !a.error;
+        retry.title = a.error || a.file.name;
+        retry.onclick = () => upload(a);
+        box.appendChild(retry);
+      } else {
+        const img = el('img');
+        img.src = a.url;
+        img.alt = a.name || a.id;
+        box.appendChild(img);
+      }
       const x = el('button', 'p14-x', '×');
       x.title = '移除';
       x.onclick = () => { pending.splice(i, 1); renderTray(); };
-      box.appendChild(img);
       box.appendChild(x);
       tray.appendChild(box);
     });
@@ -46,7 +58,7 @@
     tray.appendChild(info);
   }
 
-  async function uploadFile(file) {
+  function uploadFile(file) {
     if (!file || !/^image\//.test(file.type)) {
       toast('只支持图片');
       return;
@@ -55,25 +67,41 @@
       toast('图片超过 8MB');
       return;
     }
-    const data = await new Promise((res, rej) => {
-      const fr = new FileReader();
-      fr.onload = () => res(fr.result);
-      fr.onerror = rej;
-      fr.readAsDataURL(file);
-    });
+    // 先按选择顺序占位，上传完成的顺序可能不同。读取/上传失败时保留原文件供重试。
+    const item = { file };
+    pending.push(item);
+    upload(item);
+  }
+
+  async function upload(item) {
+    const file = item.file;
+    item.error = '';
+    renderTray();
     try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reader.onabort = () => reject(new Error('读取图片失败'));
+        reader.readAsDataURL(file);
+      });
+      if (!pending.includes(item)) return;
       const r = await fetch('/api/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify({ data, name: file.name || 'paste.png' }),
       });
       const j = await r.json();
-      if (!j.ok) { toast(j.error || '上传失败'); return; }
-      // 去重：同一张图重复选不会出现两个缩略图
-      if (!pending.some((p) => p.id === j.id)) pending.push(j);
-      renderTray();
+      if (!r.ok || !j.ok || !j.id) throw new Error(j.error || '图片未保存');
+      const index = pending.indexOf(item);
+      if (index < 0) return; // 用户已移除，迟到的响应不能重新加入附件。
+      if (pending.some(p => p.id === j.id)) pending.splice(index, 1);
+      else pending[index] = { id: j.id, name: j.name || file.name, url: j.url };
     } catch (e) {
-      toast('上传失败：' + e.message);
+      if (!pending.includes(item)) return;
+      item.error = e.message || '图片上传失败';
+      toast('上传失败：' + item.error, true);
+    } finally {
+      renderTray();
     }
   }
 
@@ -108,7 +136,7 @@
     wrap.id = 'p14-panel';
     wrap.innerHTML = `
       <div class="p14-head" id="p14-toggle">
-        <span>添加 agent</span><span class="p14-caret">▾</span>
+        <span>单独添加成员</span><span class="p14-caret">▾</span>
       </div>
       <div class="p14-body" id="p14-body" hidden>
         <div class="p14-row">
@@ -123,6 +151,7 @@
         <div class="p14-row">
           <input id="p14-cmd" placeholder="启动命令，如  kimi acp" />
         </div>
+        <div class="p14-setup-note" id="p14-setup-note">先在本机安装并登录助手。测试连接或添加时会运行上面的命令。</div>
         <details class="p14-persona">
           <summary>人格（可选 · 不填就用通用默认）</summary>
           <div class="p14-row p14-color-row">
@@ -181,7 +210,7 @@
 
   async function loadKnownAgents() {
     try {
-      const s = await (await fetch('/api/state', { cache: 'no-store' })).json();
+      const s = await (await fetch('/api/state?summary=1', { cache: 'no-store' })).json();
       knownAgents = s.agents || [];
     } catch (e) {
       knownAgents = [];
@@ -216,6 +245,9 @@
         $('#p14-id').value = p.id;
         $('#p14-name').value = p.name;
         $('#p14-cmd').value = p.cmd.join(' ');
+        $('#p14-setup-note').textContent = p.cmd[0] === 'npx'
+          ? '需要 Node.js 和已登录的客户端。测试或添加时，npx 可能联网下载并运行适配器。'
+          : '请先安装并登录 ' + p.name + '。测试或添加时会运行上面的命令。';
       };
     } catch (e) {
       /* 预设拿不到不影响手填 */
@@ -375,7 +407,9 @@
     // 4) 图片按钮：插在发送按钮左边
     const sendBtn = $('#send');
     if (sendBtn && sendBtn.parentNode) {
-      const pick = el('button', 'p14-pick', '🖼');
+      const pick = el('button', 'p14-pick');
+      pick.innerHTML = '<svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l6-6 5 5 3-3 4 4M16.7 8a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 1 1 3.2 0"/></svg>';
+      pick.setAttribute?.('aria-label', '添加图片');
       pick.title = '发送图片（也可以直接粘贴或拖进来）';
       const file = el('input');
       file.type = 'file';
@@ -391,33 +425,49 @@
       sendBtn.parentNode.insertBefore(file, sendBtn);
     }
 
-    // 5) 拦截发送：带上附件
-    //    app.js 的 send() 是全局函数，这里包一层：先发正文+图片，再放开原逻辑。
+    // 5) 图片需要先经 HTTP 上传。尚在读图时不能降级成纯文字发送。
     const origSend = window.send;
     if (typeof origSend === 'function') {
       window.send = async function () {
-        const text = ($('#input').value || '').trim();
-        if (pending.length && !text) {
-          toast('有图片时请加一句说明');
-          return;
-        }
+        if (sending || window.P12?.isSending?.() || window.P2?.isSending?.()) return;
+        if (pending.some(p => p.error)) { toast('图片上传失败，请重试或移除图片', true); return; }
+        if (pending.some(p => p.file)) { toast('图片上传中，请稍后发送'); return; }
         if (!pending.length) return origSend.apply(this, arguments);
+        const draft = input.value;
+        const text = draft.trim();
+        if (!text) { toast('有图片时请加一句说明'); return; }
 
-        const imgs = pending.map((p) => ({ id: p.id, name: p.name }));
-        const rounds = Number(($('#rounds') || {}).value || 1);
-        const auto = !!($('#auto') || {}).checked;
+        const sent = new Set(pending);
+        const body = {
+          text,
+          channel_id: window.roomChannelId?.(),
+          images: pending.map(({ id, name }) => ({ id, name })),
+          rounds: Number($('#rounds')?.value) || 1,
+          auto: !!$('#auto')?.checked
+        };
+        const speakers = window.P11?.parse(text).speakers;
+        if (speakers) body.speakers = speakers;
+        sending = true;
         try {
-          await fetch('/api/say', {
+          const res = await fetch('/api/say', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json; charset=utf-8' },
-            body: JSON.stringify({ text, auto, rounds, images: imgs }),
+            body: JSON.stringify(body),
           });
-          $('#input').value = '';
-          $('#input').style.height = 'auto';
-          pending.length = 0;
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || (res.ok ? '服务器未确认发送' : 'HTTP ' + res.status));
+          if (input.value === draft) {
+            input.value = '';
+            input.style.height = 'auto';
+          }
+          // 按对象移除快照里的图片，保留请求期间新上传或移除后重新添加的图片。
+          pending = pending.filter(p => !sent.has(p));
           renderTray();
+          if (data.notice) toast(data.notice);
         } catch (e) {
           toast('发送失败：' + e.message, true);
+        } finally {
+          sending = false;
         }
       };
     }
@@ -471,6 +521,7 @@
     padding:6px 12px;cursor:pointer;font-size:var(--fs-sm)}
   .p14-btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff;font-weight:600}
   .p14-btn:disabled{opacity:.5;cursor:default}
+  .p14-setup-note{font-size:12px;line-height:1.55;color:var(--dim);margin:6px 0;overflow-wrap:anywhere}
   .p14-log{max-height:140px;overflow:auto;font-family:Consolas,"Cascadia Mono",monospace;
     font-size:var(--fs-xs);line-height:1.55;background:#00000045;border-radius:var(--r-sm);
     padding:8px 10px;display:none;white-space:pre-wrap;word-break:break-all}
@@ -479,6 +530,7 @@
   .p14-line.bad{color:var(--err,#f85149)}
   .p14-tray{display:none;gap:var(--sp-2);align-items:center;padding:var(--sp-3) var(--sp-4) 0;flex-wrap:wrap}
   .p14-thumb{position:relative;width:60px;height:60px;border-radius:var(--r-sm);overflow:hidden;border:1px solid var(--line)}
+  .p14-retry{width:100%;height:100%;border:0;color:var(--warn);background:var(--panel);font-size:var(--fs-xs)}
   .p14-thumb img{width:100%;height:100%;object-fit:cover;display:block}
   .p14-x{position:absolute;top:1px;right:1px;width:16px;height:16px;line-height:14px;text-align:center;
     border-radius:50%;border:none;background:rgba(0,0,0,.65);color:#fff;cursor:pointer;font-size:12px;padding:0}

@@ -6,7 +6,8 @@ const stopEl = document.getElementById('stop');
 const statusEl = document.getElementById('status');
 
 let state = null;
-let live = {};        // agent -> {name, color, text, tools:[]}
+window.roomChannelId = () => state?.channel_id;
+const live = Object.create(null);        // agent -> {name, color, text, tools:[]}
 let ws = null;
 let order = [];
 
@@ -17,10 +18,70 @@ function esc(s) {
     c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
 
-// 极简 markdown：围栏代码块 + 行内代码 + 粗体。不做完整解析器，够用即可。
+// 极简 markdown：围栏代码块 + 行内代码 + 粗体 + 列表（可嵌套一级）。
+// 列表是后加的：agent 很爱写「- 要点」，之前原样进 pre-wrap，屏幕上就是一堆
+// 顶着短横线的长句，读起来像没排版。只认「行首 + 标记 + 空格」，
+// 所以 `**[WAIT]**` 这种以星号开头的行不会被误当成列表。
+const _LI_RE = /^([ \t]*)(?:([-*+]|\d{1,9}[.)])[ \t]+)(.*)$/;
+
+function _inline(s) {
+  return esc(s)
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+}
+
+// items: [{ordered, level, text}]，按第一条的层级分组，更深的递归成嵌套列表。
+function _listHtml(items) {
+  const tag = items[0].ordered ? 'ol' : 'ul';
+  const top = items[0].level;
+  let out = '<' + tag + '>';
+  let i = 0;
+  while (i < items.length && items[i].level === top) {
+    out += '<li>' + _inline(items[i].text);
+    i++;
+    const kids = [];
+    while (i < items.length && items[i].level > top) { kids.push(items[i]); i++; }
+    if (kids.length) out += _listHtml(kids);
+    out += '</li>';
+  }
+  // 层级突然变浅（1 → 3 → 2）时上面这个循环会把剩下的丢掉。宁可并列一张表，
+  // 也不能少一行字——少字的表现是「agent 说的话不见了」，没人会想到是排版。
+  if (i < items.length) out += _listHtml(items.slice(i));
+  return out + '</' + tag + '>';
+}
+
+function _textHtml(v) {
+  const lines = String(v == null ? '' : v).split('\n');
+  let out = '', para = [], block = null, afterList = false;
+  const flushPara = () => { if (para.length) { out += _inline(para.join('\n')); para = []; } };
+  const flushBlock = () => { if (block) { out += _listHtml(block); block = null; afterList = true; } };
+  for (const ln of lines) {
+    const m = _LI_RE.exec(ln);
+    if (m) {
+      flushPara();
+      // 缩进 2 格算下一级；标记是数字就是有序表。
+      const item = { level: Math.min(2, Math.floor(m[1].replace(/\t/g, '  ').length / 2) + 1),
+                     ordered: /^\d/.test(m[2]), text: m[3] };
+      const sameList = block && item.level >= block[0].level && item.ordered === block[0].ordered;
+      if (!sameList) flushBlock();
+      if (sameList) block.push(item);
+      else block = [item];
+      afterList = false;
+      continue;
+    }
+    flushBlock();
+    // 列表后面紧跟的那个空行不补：列表块本身已经是块级元素，再留一行就多空一圈。
+    if (afterList && ln === '' && !para.length) { afterList = false; continue; }
+    para.push(ln);
+  }
+  flushBlock();
+  flushPara();
+  return out;
+}
+
 function md(s) {
   const parts = [];
-  let rest = s || '';
+  const rest = String(s ?? '');
   const fence = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
   let last = 0, m;
   while ((m = fence.exec(rest))) {
@@ -31,9 +92,7 @@ function md(s) {
   parts.push({t: 'text', v: rest.slice(last)});
   return parts.map(p => {
     if (p.t === 'code') return '<pre>' + esc(p.v) + '</pre>';
-    return esc(p.v)
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    return _textHtml(p.v);
   }).join('');
 }
 
@@ -77,15 +136,25 @@ function renderAgents() {
     const chip = model
       ? `<button class="mchip" title="点这里换模型（当前 ${esc(model)}）">${esc(model)}</button>`
       : '';
-    const hint = chip || esc(a.model_hint || '');
+    const hint = chip || esc(a.model_hint || '@' + a.id);
     const el = document.createElement('div');
     el.className = 'agent';
+    el.dataset.tone = i % 4;
     el.dataset.agentId = a.id;      // P14：删除按钮按这个 id 找人
-    el.title = '点击切换是否参与本轮发言';
+    el.title = '点名字在输入框中 @ 这位成员';
+    el.addEventListener('click', ev => {
+      if (ev.target.closest('button')) return;
+      const tag = '@' + id;
+      if (!inputEl.value.split(/\s+/).includes(tag)) {
+        inputEl.value = tag + ' ' + inputEl.value;
+        inputEl.dispatchEvent(new Event('input'));
+      }
+      inputEl.focus();
+    });
     const ac = safeColor(a.color);
     el.style.setProperty('--c', ac);   // 名字颜色 / 高亮 / 光晕都从这里取
     el.innerHTML = `
-      <div class="dot" style="background:${color};color:${color}"></div>
+      <div class="agent-face">${esc(initials(a.name))}<span class="dot" style="background:${color}"></span></div>
       <div class="meta">
         <div class="nm">${esc(a.name)}</div>
         <div class="hint">${hint}${resumed ? '<span class="rs">接回上次会话</span>' : ''}${lost}</div>
@@ -115,13 +184,17 @@ function openModelPicker(aid) {
 // 从外面直接改会和之后的 push_state 覆盖互相打架。
 window.__renderAgents = async function () {
   try {
-    state = await (await fetch('/api/state')).json();
-    order = state.order || order;
+    const latest = await (await fetch('/api/state?summary=1')).json();
+    if (!state || state.channel_id !== latest.channel_id) return;
+    state.agents = latest.agents;
+    order = latest.order || order;
     renderAgents();
   } catch (e) {
     console.warn('[renderAgents] 刷新失败', e);
   }
 };
+
+const clockFormat = new Intl.DateTimeFormat('zh-CN', {hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'});
 
 function turnHtml(t) {
   const isHuman = t.speaker === 'human';
@@ -130,39 +203,56 @@ function turnHtml(t) {
   // 色条就分不出"我说的"和"Pi 说的"。人类已经靠卡片底色（蓝）区分，够明显了。
   const color = safeColor(isHuman ? '#e6edf3' : (a ? a.color : '#888'));
   const cls = 'turn' + (isHuman ? ' human' : '') + (t.status === 'error' ? ' err' : '');
-  const tk = t.tokens ? `<span class="tk">${t.tokens} tok</span>` : '';
+  const tk = t.tokens ? `<span class="tk">${esc(t.tokens)} tok</span>` : '';
   const secs = t.ms ? (t.ms / 1000) : 0;
   const slow = secs >= 20 ? ` <span class="slow" title="这一轮比其它人慢很多">${secs.toFixed(1)}s 慢</span>`
                          : (secs ? ` <span class="tk">${secs.toFixed(1)}s</span>` : '');
   // P18：总耗时里有多少是"等第一个字"。12s 里 11s 是等待，和 12s 都在输出，
   // 是两种完全不同的问题（前者查通路，后者查模型），界面必须分得开。
   const ttf = t.ttft_ms ? ` <span class="firsttok" title="第一个字等了 ${(t.ttft_ms / 1000).toFixed(1)}s">首字 ${(t.ttft_ms / 1000).toFixed(1)}s</span>` : '';
-  const tm = new Date((t.ts || 0) * 1000).toLocaleTimeString('zh-CN', {hour12: false});
+  const time = new Date((t.ts || 0) * 1000);
+  const tm = Number.isFinite(time.getTime()) ? clockFormat.format(time) : '';
+  const images = (Array.isArray(t.attachments) ? t.attachments : [])
+    .filter(a => typeof a?.id === 'string' && /^[0-9a-f]{16}$/.test(a.id))
+    .map(a => `<a class="attachment" href="/api/attachment/${a.id}" target="_blank" rel="noopener">
+      <img loading="lazy" src="/api/attachment/${a.id}" alt="${esc(a.name || '查看图片')}"></a>`).join('');
   // G4：每句话带上它出自哪个模型。同一个人换过模型后正文风格会跳变，
   // 没有这个戳就只能靠猜；猜错的复盘比没复盘更糟。
   const mdl = t.model ? ` <span class="mdl" title="这一轮用的模型">${esc(t.model)}</span>` : '';
   // --c 把说话人的颜色交给 CSS：左侧色条、头像光晕、悬停高亮都从这里取。
   // 只在这一处传，样式表里就不用再写死任何 agent 的颜色。
-  return `<div class="${cls}" style="--c:${color}">
+  const tone = Math.max(0, order.indexOf(t.speaker)) % 4;
+  return `<div class="${cls}" data-tone="${tone}" data-seq="${esc(t.seq)}" data-speaker="${esc(t.speaker)}" style="--c:${color}">
     <div class="av" style="background-color:${color}">${esc(initials(t.name))}</div>
     <div class="body">
       <div class="who"><span class="nm">${esc(t.name)}</span>
         <span class="tm">${tm}</span>${mdl}${ttf}${tk}${slow}</div>
-      <div class="txt">${md(t.text)}</div>
+      <div class="txt">${md(t.text)}</div>${images}
     </div>
   </div>`;
 }
 
-function renderAll() {
+function renderAll(readingAt = null) {
   if (!state) return;
-  Object.keys(timers).forEach(stopTimer);
+  Object.keys(live).forEach(removeLive);
   logEl.innerHTML = state.turns.map(turnHtml).join('');
+  for (const [id, text] of Object.entries(state.streaming || {})) {
+    beginLive(id, text);
+  }
+  for (const card of state.permissions || []) handle(card);
+  refreshStatus();
+  if (readingAt === null) scrollBottom();
+  else logEl.scrollTop = readingAt;
+}
+
+function refreshStatus() {
+  const saved = document.getElementById('saved');
+  if (saved) saved.textContent = '已保存 ' + state.turns.length + ' 条';
   renderAgents();
   setBusy(state.running);
   // P18：预算倒计时和耗时面板。state 是本文件的顶层 let，外部脚本看不到，
   // 所以由这里主动递一份，而不是让 p18 去猜 window.state。
   if (window.P18Latency) window.P18Latency.onState(state);
-  scrollBottom();
 }
 
 function scrollBottom() {
@@ -173,9 +263,10 @@ function liveEl(id) {
   let el = document.getElementById('live-' + id);
   if (!el) {
     const a = state && state.agents.find(x => x.id === id);
-    const color = a ? a.color : '#888';
+    const color = safeColor(a?.color);
     el = document.createElement('div');
     el.id = 'live-' + id;
+    el.dataset.tone = Math.max(0, order.indexOf(id)) % 4;
     el.className = 'turn';
     el.innerHTML = `
       <div class="av" style="background:${color}">${esc(initials(a ? a.name : id))}</div>
@@ -192,7 +283,7 @@ function liveEl(id) {
 }
 
 // 每个正在说话的 agent 一个计时器：慢不慢，用眼睛看不出来，得给数字。
-const timers = {};
+const timers = Object.create(null);
 function startTimer(id, el) {
   const t0 = performance.now();
   timers[id] = setInterval(() => {
@@ -207,26 +298,94 @@ function stopTimer(id) {
   if (timers[id]) { clearInterval(timers[id]); delete timers[id]; }
 }
 
+// 同一帧内的增量只触发一次排版。清理时解绑待绘制记录，避免旧帧复活已结束的回合。
+const dirtyLive = new Set();
+let paintFrame = null;
+function removeLive(id) {
+  stopTimer(id);
+  dirtyLive.delete(id);
+  delete live[id];
+  document.getElementById('live-' + id)?.remove();
+}
+
+function beginLive(id, text = '') {
+  removeLive(id);
+  const rec = { text, startedAt: performance.now(), firstTokMs: text ? 0 : null, el: liveEl(id) };
+  live[id] = rec;
+  if (text) scheduleText(id);
+  return rec;
+}
+
+function nearBottom() {
+  return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight <= 72;
+}
+
+function scheduleText(id) {
+  dirtyLive.add(id);
+  if (paintFrame !== null) return;
+  paintFrame = requestAnimationFrame(() => {
+    paintFrame = null;
+    const follow = nearBottom();
+    for (const key of dirtyLive) {
+      const rec = live[key];
+      rec.el.querySelector('.txt').innerHTML = md(rec.text) + '<span class="caret"></span>';
+    }
+    dirtyLive.clear();
+    if (follow) scrollBottom();
+  });
+}
+
 function setBusy(on) {
-  sendEl.disabled = false;   // 允许在 agents 说话时插话（会被排队到下一轮）
   stopEl.disabled = !on;
   statusEl.textContent = on ? 'agents 发言中…' : '就绪';
+  statusEl.style.color = '';
+}
+
+function sendSocket(message) {
+  if (ws?.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(message));
+      return true;
+    } catch (err) { console.warn('发送失败', err); }
+  }
+  statusEl.textContent = '连接已断开，未发送。请在重连后重试。';
+  statusEl.style.color = 'var(--warn)';
+  return false;
+}
+
+let resyncing = false;
+function syncHistory() {
+  if (!resyncing) resyncing = sendSocket({type: 'sync'});
 }
 
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    handle(m);
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(protocol + '//' + location.host + '/ws?updates=1');
+  ws = socket;
+  socket.onmessage = e => {
+    if (ws !== socket) return;
+    handle(JSON.parse(e.data));
   };
-  ws.onclose = () => { statusEl.textContent = '连接断开，3 秒后重连…'; setTimeout(connect, 3000); };
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    clearTimeout(window.__noticeTimer);
+    Object.keys(timers).forEach(stopTimer);
+    document.body?.classList.add('disconnected');
+    statusEl.textContent = '连接断开，3 秒后重连…';
+    statusEl.style.color = 'var(--warn)';
+    setTimeout(connect, 3000);
+  };
 }
 
 function handle(m) {
+  if (['state', 'notice', 'permission', 'chunk', 'tool', 'turn_start', 'turn_end'].includes(m.type)) {
+    document.dispatchEvent(new CustomEvent('room:message', {detail: m}));
+  }
   if (m.type === 'exported') {
     statusEl.textContent = `已导出：${m.path}`;
     statusEl.style.color = 'var(--ok)';
-    setTimeout(() => { statusEl.textContent = '就绪'; statusEl.style.color = ''; }, 8000);
+    clearTimeout(window.__noticeTimer);
+    window.__noticeTimer = setTimeout(() => setBusy(state?.running), 8000);
     return;
   }
   // 回复守卫拦下一条时，界面要说明"它为什么没说话"。
@@ -246,49 +405,67 @@ function handle(m) {
     return;
   }
   if (m.type === 'state') {
-    state = m;
     if (m.order) order = m.order.slice();
     document.getElementById('cwd').textContent = m.cwd || '';
-    const saved = document.getElementById('saved');
-    if (saved && m.count) saved.textContent = `已保存 ${m.count} 条`;
-    renderAll();
+    if (Array.isArray(m.turns)) {
+      document.body?.classList.remove('disconnected');
+      resyncing = false;
+      const readingAt = state && state.channel_id === m.channel_id && !nearBottom()
+        ? logEl.scrollTop : null;
+      state = m;
+      renderAll(readingAt);
+      return;
+    }
+    const turns = state?.turns;
+    if (!turns || state.channel_id !== m.channel_id ||
+        (m.count && (turns.length !== m.count || turns[turns.length - 1]?.seq !== m.last_seq))) {
+      syncHistory();
+      return;
+    }
+    if (!m.count && turns.length) {
+      turns.length = 0;
+      logEl.replaceChildren();
+      Object.keys(live).forEach(removeLive);
+    }
+    state = {...m, turns};
+    if (Array.isArray(m.permission_ids)) {
+      const pending = new Set(m.permission_ids);
+      for (const card of document.querySelectorAll('.p9-approval:not(.p9-result)')) {
+        if (!pending.has(card.__p9m?.id)) card.remove();
+      }
+      const modal = document.getElementById('perm');
+      if (modal?.dataset.pid && !pending.has(modal.dataset.pid)) modal.classList.remove('show');
+    }
+    const active = new Set(m.active);
+    for (const id of Object.keys(live)) if (!active.has(id)) removeLive(id);
+    refreshStatus();
     return;
   }
   if (m.type === 'turn_start') {
-    live[m.agent] = {name: m.name, text: '', tools: [], startedAt: performance.now()};
-    const old = document.getElementById('live-' + m.agent);
-    if (old) old.remove();
-    liveEl(m.agent);
-    scrollBottom();
+    const follow = nearBottom();
+    beginLive(m.agent);
+    if (follow) scrollBottom();
     return;
   }
   if (m.type === 'chunk') {
-    const el = liveEl(m.agent);
-    const rec = live[m.agent];
-    // 第一个 chunk 的到达时刻 = 「等了多久才开始看到字」。没有它，页面上
-    // 只有总耗时，用户分不清「它在想要说什么」和「它在等什么别的东西」。
-    if (rec && rec.startedAt && !rec.firstTokMs) {
+    const rec = live[m.agent] || beginLive(m.agent);
+    if (rec.firstTokMs === null) {
       rec.firstTokMs = performance.now() - rec.startedAt;
-      const who = el.querySelector('.who');
-      if (who) {
-        const s = document.createElement('span');
-        s.className = 'firsttok';
-        s.textContent = '首字 ' + (rec.firstTokMs / 1000).toFixed(1) + 's';
-        who.appendChild(s);
-      }
+      const s = document.createElement('span');
+      s.className = 'firsttok';
+      s.textContent = '首字 ' + (rec.firstTokMs / 1000).toFixed(1) + 's';
+      rec.el.querySelector('.who')?.appendChild(s);
     }
-    const txt = el.querySelector('.txt');
-    const cur = (rec && rec.text || '') + (m.text || '');
-    if (rec) rec.text = cur;
-    txt.innerHTML = md(cur) + '<span class="caret"></span>';
-    scrollBottom();
+    rec.text += m.text || '';
+    scheduleText(m.agent);
     return;
   }
   if (m.type === 'tool') {
-    const el = liveEl(m.agent);
+    const follow = nearBottom();
+    const el = (live[m.agent] || beginLive(m.agent)).el;
     const box = el.querySelector('.tools');
     const cls = 'tool ' + (m.status || '');
-    let chip = [...box.children].find(c => c.dataset.title === m.title);
+    let chip = [...box.querySelectorAll('span.tool')].find(c => c.dataset.title === m.title);
     if (!chip) {
       chip = document.createElement('span');
       chip.dataset.title = m.title;
@@ -296,16 +473,21 @@ function handle(m) {
     }
     chip.className = cls;
     chip.textContent = m.title + (m.status ? ' · ' + m.status : '');
-    scrollBottom();
+    if (follow) scrollBottom();
     return;
   }
   if (m.type === 'turn_end') {
-    const id = m.turn.speaker;
-    stopTimer(id);
-    const liveBox = document.getElementById('live-' + id);
-    if (liveBox) liveBox.remove();
+    if (!state) { syncHistory(); return; }
+    const previous = state.turns[state.turns.length - 1]?.seq || 0;
+    if (m.turn.seq <= previous) return;
+    if (m.turn.seq !== previous + 1) { syncHistory(); return; }
+    const follow = nearBottom() || m.turn.speaker === 'human';
+    removeLive(m.turn.speaker);
+    state.turns.push(m.turn);
+    state.count = state.turns.length;
     logEl.insertAdjacentHTML('beforeend', turnHtml(m.turn));
-    scrollBottom();
+    document.getElementById('saved').textContent = '已保存 ' + state.count + ' 条';
+    if (follow) scrollBottom();
     return;
   }
   if (m.type === 'permission') {
@@ -318,6 +500,7 @@ function handle(m) {
 }
 
 function showPermission(m) {
+  document.getElementById('perm').dataset.pid = m.id;
   document.getElementById('perm-title').textContent = `${m.agent} 请求权限`;
   document.getElementById('perm-desc').textContent = m.tool || '工具调用';
   const opts = document.getElementById('perm-opts');
@@ -326,7 +509,7 @@ function showPermission(m) {
     const b = document.createElement('button');
     b.textContent = o.name || o.optionId;
     b.onclick = () => {
-      ws.send(JSON.stringify({type: 'permission', id: m.id, optionId: o.optionId}));
+      if (!sendSocket({type: 'permission', id: m.id, optionId: o.optionId})) return;
       document.getElementById('perm').classList.remove('show');
     };
     opts.appendChild(b);
@@ -335,7 +518,7 @@ function showPermission(m) {
   c.textContent = '拒绝';
   c.style.color = 'var(--err)';
   c.onclick = () => {
-    ws.send(JSON.stringify({type: 'permission', id: m.id, optionId: '__cancel__'}));
+    if (!sendSocket({type: 'permission', id: m.id, optionId: '__cancel__'})) return;
     document.getElementById('perm').classList.remove('show');
   };
   opts.appendChild(c);
@@ -345,18 +528,18 @@ function showPermission(m) {
 function send() {
   const text = inputEl.value.trim();
   if (!text) return;
-  ws.send(JSON.stringify({
+  if (!sendSocket({
     type: 'say', text,
     auto: document.getElementById('auto').checked,
     rounds: +document.getElementById('rounds').value || 1,
-    speakers: order
-  }));
+    speakers: window.P11?.parse(text)?.speakers || order
+  })) return;
   inputEl.value = '';
   inputEl.style.height = 'auto';
 }
 
 function stopAll() {
-  ws.send(JSON.stringify({type: 'stop'}));
+  sendSocket({type: 'stop'});
 }
 
 async function reconnect() {
@@ -364,12 +547,21 @@ async function reconnect() {
 }
 
 function exportMd() {
-  ws.send(JSON.stringify({type: 'export'}));
+  sendSocket({type: 'export'});
 }
 
 async function clearAll() {
   if (!confirm('清空当前对话？旧记录会改名留档，不会真删。')) return;
-  await fetch('/api/clear', {method: 'POST'});
+  const channel = state?.channel_id;
+  if (!channel) return;
+  try {
+    const r = await fetch('/api/clear?channel_id=' + encodeURIComponent(channel), {method: 'POST'});
+    const result = await r.json();
+    if (!r.ok || !result.ok) throw new Error(result.error || '房间未确认操作');
+  } catch (e) {
+    statusEl.textContent = '清空未确认：' + e.message;
+    statusEl.style.color = 'var(--warn)';
+  }
 }
 
 // G6：把房间的结论写进各 agent 自己的长期记忆文件。
@@ -415,7 +607,9 @@ async function promoteMemory() {
 }
 
 inputEl.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  if (!e.repeat) sendEl.click();
 });
 inputEl.addEventListener('input', () => {
   inputEl.style.height = 'auto';

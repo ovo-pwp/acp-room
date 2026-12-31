@@ -18,12 +18,50 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
+
+
+_BLOCK_SIZE = 64 * 1024
+
+
+def _lines(fh: BinaryIO, reverse: bool) -> Iterator[bytes]:
+    """按块读取物理行。只在拼出完整行之后解码，块边界可以落在多字节字符中间。"""
+    if not reverse:
+        for raw in fh:
+            # bytes.splitlines 兼容旧文件的 CR，且不会误切正文里的 U+2028 等字符。
+            yield from raw.splitlines()
+        return
+
+    end = fh.seek(0, os.SEEK_END)
+    fragments = []
+    while end:
+        size = min(end, _BLOCK_SIZE)
+        end -= size
+        fh.seek(end)
+        parts = fh.read(size).replace(b"\r", b"\n").split(b"\n")
+        # 最左边一截可能跨越多块。先收集片段，遇到行首再拼一次，避免反复复制长正文。
+        if len(parts) > 1:
+            fragments.append(parts.pop())
+            yield b"".join(reversed(fragments))
+            fragments.clear()
+            yield from reversed(parts[1:])
+        fragments.append(parts[0])
+    if fragments:
+        yield b"".join(reversed(fragments))
 
 
 def _now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def _md_bytes(text: str) -> bytes:
+    # 保留 Path.write_text 原有的系统换行，暂存后直接按字节复制。
+    return text.replace("\n", os.linesep).encode("utf-8")
 
 
 class Store:
@@ -57,10 +95,15 @@ class Store:
 
     def append(self, turn) -> None:
         """turn 是 room.Turn（有 __dict__）。立即 flush，宁可慢也不丢。"""
+        line = (json.dumps(vars(turn), ensure_ascii=False) + "\n").encode("utf-8")
         if self._fh is None:
-            self._fh = open(self.turns_path, "a", encoding="utf-8", newline="\n")
-        row = dict(turn.__dict__)
-        self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            self._fh = self.turns_path.open("a+b")
+            # 仅首次打开检查末字节。即使断电留了半条，也不能把下一条拼到它上面。
+            if self._fh.tell():
+                self._fh.seek(-1, os.SEEK_END)
+                if self._fh.read(1) != b"\n":
+                    line = b"\n" + line
+        self._fh.write(line)
         self._fh.flush()
         try:
             os.fsync(self._fh.fileno())
@@ -74,19 +117,33 @@ class Store:
 
     # ---------- 载入 ----------
 
-    def load(self) -> list[dict]:
-        """读回全部记录。坏行跳过而不是炸掉整个文件。"""
-        if not self.turns_path.exists():
-            return []
+    def iter_rows(self, *, reverse: bool = False) -> Iterator[dict]:
+        """只跳过损坏的行，包括截断的 UTF-8 字符和非对象记录。"""
+        try:
+            fh = self.turns_path.open("rb")
+        except FileNotFoundError:
+            return
+        with fh:
+            for line in _lines(fh, reverse):
+                if not line or line.isspace():
+                    continue
+                try:
+                    row = json.loads(line.decode("utf-8"))
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(row, dict):
+                    yield row
+
+    def load(self, limit: int = 0) -> list[dict]:
+        """按原顺序返回历史。正数只取最后几条有效记录，非正数保留全量读取。"""
+        if limit <= 0:
+            return list(self.iter_rows())
         rows = []
-        for line in self.turns_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+        for row in self.iter_rows(reverse=True):
+            rows.append(row)
+            if len(rows) == limit:
+                break
+        rows.reverse()
         return rows
 
     def clear(self) -> None:
@@ -123,7 +180,6 @@ class Store:
     # ---------- 导出 ----------
 
     def export_md(self, path: Path | None = None, title: str = "") -> Path:
-        rows = self.load()
         meta = self.read_meta()
         out = path or (self.dir / "export.md")
 
@@ -133,37 +189,42 @@ class Store:
         if meta.get("agents"):
             names = ", ".join(a.get("name", a.get("id", "?")) for a in meta["agents"])
             lines.append(f"- 参与：{names}")
-        lines.append(f"- 条数：{len(rows)}")
-        lines.append("")
-
-        for r in rows:
-            ts = r.get("ts")
-            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
-            name = r.get("name", r.get("speaker", "?"))
-            badge = []
-            # 模型名放最前：复盘「这句为什么这么蠢」时第一眼要找的就是它。
-            if r.get("model"):
-                badge.append(f"model={r['model']}")
-            if r.get("tokens"):
-                badge.append(f"{r['tokens']} tok")
-            if r.get("ms"):
-                badge.append(f"{r['ms'] / 1000:.1f}s")
-            # 首字耗时和总耗时一起看才知道慢在哪：前者大是等，后者大是想。
-            if r.get("ttft_ms"):
-                badge.append(f"首字 {r['ttft_ms'] / 1000:.1f}s")
-            # sessionId 前缀：导出稿里也能看出「这条和上一条不是同一个会话」。
-            if r.get("session"):
-                badge.append(f"sess {str(r['session'])[:8]}")
-            if r.get("status") and r["status"] != "ok":
-                badge.append(r["status"])
-            suffix = f"  ·  {' / '.join(badge)}" if badge else ""
-            lines.append(f"## {name}  ·  {when}{suffix}")
-            lines.append("")
-            lines.append((r.get("text") or "").rstrip())
-            lines.append("")
-
-        out.write_text("\n".join(lines), encoding="utf-8")
+        # 开头的条数和正文来自同一遍扫描。正文超过 1 MiB 时暂存到房间目录。
+        with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, dir=self.dir) as body:
+            count = 0
+            for count, row in enumerate(self.iter_rows(), start=1):
+                body.write(_md_bytes(self._format_turn(row)))
+            lines.append(f"- 条数：{count}\n")
+            body.seek(0)
+            with out.open("wb") as dest:
+                dest.write(_md_bytes("\n".join(lines)))
+                shutil.copyfileobj(body, dest, length=_BLOCK_SIZE)
         return out
+
+    @staticmethod
+    def _format_turn(r: dict) -> str:
+        ts = r.get("ts")
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
+        name = r.get("name", r.get("speaker", "?"))
+        badge = []
+        # 模型名放最前：复盘「这句为什么这么蠢」时第一眼要找的就是它。
+        if r.get("model"):
+            badge.append(f"model={r['model']}")
+        if r.get("tokens"):
+            badge.append(f"{r['tokens']} tok")
+        if r.get("ms"):
+            badge.append(f"{r['ms'] / 1000:.1f}s")
+        # 首字耗时和总耗时一起看才知道慢在哪：前者大是等，后者大是想。
+        if r.get("ttft_ms"):
+            badge.append(f"首字 {r['ttft_ms'] / 1000:.1f}s")
+        # sessionId 前缀：导出稿里也能看出「这条和上一条不是同一个会话」。
+        if r.get("session"):
+            badge.append(f"sess {str(r['session'])[:8]}")
+        if r.get("status") and r["status"] != "ok":
+            badge.append(r["status"])
+        suffix = f"  ·  {' / '.join(badge)}" if badge else ""
+        text = (r.get("text") or "").rstrip()
+        return f"\n## {name}  ·  {when}{suffix}\n\n{text}\n"
 
 
 def safe_name(text: str, limit: int = 40) -> str:

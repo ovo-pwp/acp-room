@@ -1,7 +1,8 @@
 # 启动 ACP Room
 #   .\start.ps1            默认 8770
 #   .\start.ps1 -Port 9000
-param([int]$Port = 8770, [switch]$NoBrowser)
+#   .\start.ps1 -Channel work   # 进 config.json 里 id=work 那间房
+param([int]$Port = 8770, [switch]$NoBrowser, [string]$Channel = "")
 
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
@@ -30,4 +31,6 @@ if (-not $NoBrowser) {
   } -ArgumentList $Port | Out-Null
 }
 
-& $py server.py --port $Port
+$argv = @("server.py", "--port", "$Port")
+if ($Channel) { $argv += @("--channel", $Channel) }
+& $py @argv

@@ -2,45 +2,133 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ACP Room — 多个 AI 一个房间</title>
-<link rel="stylesheet" href="/static/style.css?v=20261105-p20">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+<title>ACP Room · 多 Agent 协作工作台</title>
+<link rel="stylesheet" href="/static/style.css?v=flow1">
+<link rel="stylesheet" href="/static/team.css?v=flow1">
+<link rel="stylesheet" href="/static/jobs.css?v=flow1">
+<link rel="stylesheet" href="/static/panels.css?v=flow1">
+<link rel="stylesheet" href="/static/fleet.css?v=flow1">
+<link rel="stylesheet" href="/static/review.css?v=flow1">
 </head>
 <body>
-<aside>
+<aside id="sidebar">
   <header>
+    <svg class="brand" fill="none" viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+      <rect width="36" height="36" rx="11" fill="#6756e2"/>
+      <path d="M7.8 13.1 18 7.5l10.2 5.6v9.7L18 28.6 7.8 22.8Z" fill="white" opacity=".20"/>
+      <path d="m8 14 10 5.7L28 14M18 20v8M8 13l10-5.6L28 13" stroke="#fff" stroke-width="2.1" stroke-linejoin="round"/>
+      <g fill="#fff"><circle cx="8" cy="13" r="3"/><circle cx="28" cy="13" r="3"/><circle cx="18" cy="27.5" r="3"/></g>
+    </svg>
     <h1>ACP Room</h1>
-    <div class="sub" id="cwd">连接中…</div>
+    <button id="members-toggle" type="button" aria-expanded="false" aria-controls="agents room-actions">成员</button>
   </header>
+  <div class="workspace-card"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18"/></svg><div><b>工作目录</b><div class="sub" id="cwd">连接中…</div></div></div>
+  <div class="side-title">房间成员<span id="roster-size"></span><button id="add-shortcut" title="批量加入 Agent" aria-label="批量加入成员"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
   <div class="agents" id="agents"></div>
-  <!-- P3 技能面板挂载点（codex 交付，p3-skills.js 自动 mount 到这里） -->
   <div id="p3-skills"></div>
-  <div class="aside-actions">
-    <button id="rail-btn" class="rail-btn" title="模型配置 / 技能 / 算力 / 慢在哪（Esc 收起）">⚙ 设置与面板</button>
-    <button onclick="reconnect()">重连全部 agent</button>
-    <button onclick="exportMd()">导出 markdown</button>
-    <button onclick="promoteMemory()" title="把房间的讨论结论写进各 agent 自己的长期记忆文件（生效时机是它们的下一次会话）">存进各 agent 记忆</button>
-    <button class="danger" onclick="clearAll()">清空对话</button>
+  <div class="aside-actions" id="room-actions">
+    <button id="rail-btn" title="模型、技能、算力和耗时"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11 M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>模型与设置</button>
+    <button id="audit-btn"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M7 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2 M8 3h7v4H8z M8 12h8M8 16h5"/></svg>活动审计</button>
+    <button id="health-btn"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M2 12h4l4-9 4.5 18 3.5-9h4"/></svg>运行状态</button>
+    <button onclick="reconnect()"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-4l2 2 M20 3v5h-5 M21 14a9 9 0 0 1-15 4l-2-2M4 21v-5h5"/></svg>重新连接成员</button>
+    <button onclick="exportMd()"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5 M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>导出对话</button>
+    <button onclick="promoteMemory()" title="将讨论结论写入各客户端自己的长期记忆文件"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M4 4h5a3 3 0 0 1 3 3v14a4 4 0 0 0-4-3H3V5a1 1 0 0 1 1-1ZM20 4h-5a3 3 0 0 0-3 3v14a4 4 0 0 1 4-3h5V5a1 1 0 0 0-1-1Z"/></svg>写入成员记忆</button>
+    <button class="danger" onclick="clearAll()"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>清空对话</button>
   </div>
 </aside>
 
 <main>
+  <section id="job-bar" hidden aria-label="协作作业">
+    <div id="job-meta">
+      <div class="room-path"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M4 5h16v12H9l-5 4z M8 9h8M8 13h5"/></svg><span>协作空间</span><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></div>
+      <strong id="job-name">默认房间</strong>
+      <span id="job-count"></span>
+    </div>
+    <button type="button" id="job-fleet" aria-keyshortcuts="Control+K Meta+K" title="作业中心 · Ctrl / ⌘ + K"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 9v11m6-11v11"/></svg>作业中心</button>
+    <button type="button" id="job-team"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M18.5 7v6m-3-3h6"/></svg>加入 Agent</button>
+    <button type="button" id="job-detail" hidden>作业进度</button>
+    <button type="button" id="job-new" class="primary"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>布置作业</button>
+  </section>
+  <section id="job-progress" hidden aria-label="成员执行进度"></section>
   <div id="log"></div>
+  <section id="welcome" aria-labelledby="welcome-title" hidden>
+    <div class="welcome-body">
+      <img class="crew-art" src="/static/crew.svg" width="348" height="153" alt="">
+      <h2 id="welcome-title"></h2>
+      <p id="welcome-hint"></p>
+      <div class="job-welcome-actions">
+        <button id="welcome-team" type="button" class="primary" hidden><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M18.5 7v6m-3-3h6"/></svg>批量加入 Agent</button>
+        <button id="welcome-job" type="button" class="primary" hidden><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M9 3h6v4H9z M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 14l2.5 2.5 5.5-6"/></svg>布置作业</button>
+        <button id="welcome-add" type="button" hidden>单独添加</button>
+      </div>
+      <div id="welcome-examples"></div>
+      <p id="welcome-tip" role="status"></p>
+      <details id="welcome-real" hidden>
+        <summary>如何接入真实助手？</summary>
+        <p>在项目目录中，Windows 双击「启动真实房间.cmd」，macOS 或 Linux 运行 <code>bash quickstart.sh --real</code>。在新房间点「批量加入 Agent」，选择已登录的客户端和项目目录。加入后点「布置作业」。</p>
+      </details>
+    </div>
+  </section>
   <footer>
-    <div class="row">
-      <textarea id="input" rows="1" placeholder="说点什么，回车发送（Shift+回车换行）。发完 agents 会依次接话。"></textarea>
-      <button class="primary" id="send" onclick="send()">发送</button>
-      <button id="stop" onclick="stopAll()" disabled>停止</button>
+    <div class="composer">
+      <div class="row">
+        <textarea id="input" aria-label="消息或讨论议题" rows="2" placeholder="输入消息，或用 @ 点名成员…"></textarea>
+        <div class="compose-tools">
+          <div id="mode-slot"></div>
+          <div class="chat-prefs">
+            <label>轮数 <input type="number" id="rounds" value="1" min="1" max="10"></label>
+            <label title="发送后自动让选中的成员回复"><input type="checkbox" id="auto" checked> 自动接话</label>
+          </div>
+          <span class="sp"></span>
+          <button id="stop" onclick="stopAll()" disabled><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>停止</button>
+          <button class="primary" id="send" onclick="send()" title="回车发送"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="m3 3 18 9-18 9 3-9z M6 12h14"/></svg>发送</button>
+        </div>
+      </div>
     </div>
     <div class="bar">
-      <label>轮数 <input type="number" id="rounds" value="1" min="1" max="10"></label>
-      <label><input type="checkbox" id="auto" checked> 我发完自动接话</label>
+      <span id="status" role="status">就绪</span>
       <span class="sp"></span>
       <span id="saved" title="对话已落盘，重启不会丢"></span>
-      <span id="status">就绪</span>
+      <span class="key-hint">Enter 发送 · Shift + Enter 换行</span>
     </div>
   </footer>
 </main>
+
+<dialog id="job-dialog" aria-labelledby="job-heading">
+  <div class="job-head">
+    <h2 id="job-heading">布置作业</h2>
+    <button type="button" id="job-close" aria-label="关闭">×</button>
+  </div>
+  <div class="job-scroll">
+    <div id="job-form">
+      <label for="job-title">共同目标</label>
+      <textarea id="job-title" maxlength="4000" rows="3" placeholder="写清要完成的事和验收标准，例如：为当前项目补齐安装说明，在本机验证启动步骤。"></textarea>
+      <div class="job-path"><span>工作目录</span><code id="job-cwd"></code></div>
+      <div class="job-mode" role="group" aria-label="执行方式">
+        <button type="button" id="job-relay" aria-pressed="true">顺序交接<small>按顺序传递成果</small></button>
+        <button type="button" id="job-parallel" aria-pressed="false">并行分工<small>同时处理不同任务</small></button>
+        <button type="button" id="job-race" aria-pressed="false" title="同一目标，不同成员在各自的 Git 工作树里给出方案">同题多方案<small>独立实现相同目标</small></button>
+      </div>
+      <div id="job-isolation" hidden>
+        <label><input type="checkbox" id="job-isolate"> 使用独立 Git 工作树</label>
+        <button type="button" id="job-refresh">重新检查</button>
+        <p id="job-repo" role="status"></p>
+      </div>
+      <div class="job-label"><b>成员与分工</b><button type="button" id="job-template">重填建议分工</button></div>
+      <div id="job-list"></div>
+      <p class="job-note" id="job-notice"></p>
+    </div>
+    <div id="job-output" hidden></div>
+  </div>
+  <div class="job-bottom">
+    <div id="job-message" role="status"></div>
+    <button type="button" id="job-cancel">取消</button>
+    <button type="button" id="job-repeat" hidden>复用分工</button>
+    <a id="job-export" hidden>下载报告</a>
+    <button type="button" class="primary" id="job-start">开始作业</button>
+  </div>
+</dialog>
 
 <div id="perm">
   <div class="card">
@@ -50,31 +138,41 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=20261105-p20"></script>
+<script src="/static/app.js?v=flow1"></script>
+<script src="/static/p0-poll.js"></script>
 <!-- P1 模型与配置选择器（claude 交付，独立文件，不依赖 app.js 内部变量） -->
-<script src="/static/p1-config.js?v=20261105-p20"></script>
-<!-- P2 讨论引擎面板：阶段轨道 + 讨论法/预算控件（omp 交付，自开 WS 收 notice） -->
-<script src="/static/p2-discuss.js?v=20261105-p20"></script>
+<script src="/static/p1-config.js?v=flow1"></script>
+<!-- P2 讨论引擎面板：阶段轨道 + 讨论法/预算控件（复用房间消息） -->
+<script src="/static/p2-discuss.js?v=flow1"></script>
 <!-- P3 技能面板：需配合上面 <div id="p3-skills">（codex 交付） -->
-<script src="/static/p3-skills.js?v=20261105-p20"></script>
+<script src="/static/p3-skills.js?v=flow1"></script>
 <!-- P7 活动/审计侧栏 + 工具卡片（claude 交付；CSS 由 JS 自己注入） -->
-<script src="/static/p7-audit.js?v=20261105-p20"></script>
-<script src="/static/p7-cards.js?v=20261105-p20"></script>
+<script src="/static/p7-audit.js?v=flow1"></script>
+<script src="/static/p7-cards.js?v=flow1"></script>
 <!-- P9 内联审批（claude 交付；样式内嵌本文件） -->
-<script src="/static/p9-inline.js?v=20261105-p20"></script>
+<script src="/static/p9-inline.js?v=flow1"></script>
 <!-- P11 @ 指定发言人：只叫被点到的人回话（避免一发消息全员起床） -->
-<script src="/static/p11-mention.js?v=20261105-p20"></script>
+<script src="/static/p11-mention.js?v=flow1"></script>
 <!-- P12 讨论模式：把 P2 讨论引擎变成默认路径（说话/讨论 切换） -->
-<script src="/static/p12-mode.js?v=20261105-p20"></script>
+<script src="/static/p12-mode.js?v=flow1"></script>
 <!-- P13 健康面板：一屏看清状态、慢在哪、哪个配置不对 -->
-<script src="/static/p13-health.js?v=20261105-p20"></script>
+<script src="/static/p13-health.js?v=flow1"></script>
 <!-- P14 添加/删除 agent + 发图片（独立文件） -->
-<script src="/static/p14-agents-media.js?v=20261105-p20"></script>
+<script src="/static/p14-agents-media.js?v=flow1"></script>
 <!-- P16 算力对比面板（claude 交付；样式内嵌本文件） -->
-<script src="/static/p16-perf.js?v=20261105-p20"></script>
+<script src="/static/p16-perf.js?v=flow1"></script>
 <!-- P18 慢在哪：审计里的真实耗时（中位/p90/样本）+ 本条预算倒计时 -->
-<script src="/static/p18-latency.js?v=20261105-p20"></script>
+<script src="/static/p18-latency.js?v=flow1"></script>
+<!-- P19 房间切换器：config.json 里有 ≥2 个 channels 才出现，单房界面保持原样 -->
+<script src="/static/p19-rooms.js?v=flow1"></script>
+<script src="/static/history.js?v=flow1"></script>
+<script src="/static/team.js?v=flow1"></script>
+<script src="/static/jobs.js?v=flow1"></script>
+<script src="/static/welcome.js?v=flow1"></script>
 <!-- P17 外壳：右侧面板互斥 + 侧栏分区折叠。必须最后加载（要等 p7/p13 建好 DOM） -->
-<script src="/static/p17-shell.js?v=20261105-p20"></script>
+<script src="/static/p17-shell.js?v=flow1"></script>
+<script src="/static/desk.js?v=flow1"></script>
+<script src="/static/review.js?v=flow1"></script>
+<script src="/static/fleet.js?v=flow1"></script>
 </body>
 </html>

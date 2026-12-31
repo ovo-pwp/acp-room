@@ -8,7 +8,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PORT="${1:-8770}"
+PORT=8770
+if [[ $# -gt 0 && $1 != -* ]]; then
+  PORT="$1"
+  shift
+fi
 
 # 优先仓库内的 .venv；兼容「仓库被放在另一个项目里、venv 在上级目录」的旧布局；
 # 都没有就退回系统 python。
@@ -43,4 +47,4 @@ if [ "${NO_BROWSER:-0}" != "1" ]; then
   ) &
 fi
 
-exec "$PY" server.py --port "$PORT"
+exec "$PY" server.py --port "$PORT" "$@"

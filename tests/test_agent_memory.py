@@ -293,6 +293,7 @@ def _fake_room(tmp_path, home, rules=None, agents=("claude", "hermes")):
     # 叠进来，于是"没规则就该拒"的用例在本地全绿、在别人机器上红。
     r.policy = Policy.from_rules(rules or {"default_action": "escalate"})
     r.transcript = []
+    r.streaming = {"claude": "尚未写完"}
     r.seen = {a: 0 for a in agents}
     r.saved_sessions = {}
     r.spoke = set()
@@ -398,6 +399,7 @@ def test_清空房间会收回自己写的那部分(tmp_path):
     f.write_text("# 用户自己的\n\n- 回答要短\n" + f.read_text(encoding="utf-8"), encoding="utf-8")
 
     asyncio.run(r.clear())
+    assert not r.streaming
     raw = f.read_text(encoding="utf-8")
     assert MARK_BEGIN not in raw and "议题戊" not in raw
     assert "回答要短" in raw, "收回自己的块时把用户内容也带走了"

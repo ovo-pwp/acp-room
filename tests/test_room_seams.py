@@ -175,6 +175,25 @@ def _fake_room_for_run(mode):
     r.first_chunk = {}
     r.run_budget = 0
     r.run_started = 0.0
+    # A3 次数预算。壳子里给**三条都关掉**的计数：这些用例测的是控制流，
+    # 不是预算；默认上限（30/3/40）会随机咬到长用例，症状是"少跑了一步"。
+    r.run_counts = room_mod.RunCounts(max_requests=0, max_wakes=0, max_executions=0)
+    # 引擎健康度：空表 = 每家"还没试过"，_engine() 按需补一个，
+    # 于是控制流用例不会被冷却/跳过逻辑影响。
+    r.engines = {}
+    # B2 一场的起止：真房间在 __init__ 里算好缓存进快照，壳子不过 __init__，
+    # 所以给同一个空形状。run() 入口会重置 run_steps，收场时读 _run_close_reason。
+    r.orchestr = {"interrupted": [], "violations": [], "rows_read": 0}
+    r.run_steps = 0
+    r._run_close_reason = ""
+    # B3 房间框架：`_prompt_for` 读 preamble，`snapshot` 读 channels。壳子给的是
+    # "一间继承一切的默认房"，也就是没有 channels 时那份行为。
+    r.channel = room_mod.Channel("main")
+    r.channels = [r.channel]
+    r.all_agent_ids = ids
+    r.channel_missing = []
+    r.dir_name = "main"
+    r.preamble = room_mod.PREAMBLE
 
     async def push_state():
         return None
@@ -242,7 +261,7 @@ def test_网关错误不会被写进转录():
     async def bad_reply(aid, note="", initiator="person"):
         r.streaming[aid] = ""
         return room_seam_turn("blocked", speaker=aid, text=(
-            "402 Insufficient Balance (request_id: ff0b28a6-3975-448d-8793-5aa0d32bbf63) "
+            "402 Insufficient Balance (request_id: 00000000-0000-4000-8000-000000000001) "
             "(type=insufficient_balance_error param=invalid_request_error)"))
 
     r._one_turn = bad_reply
@@ -290,7 +309,7 @@ def test_execute把网关错误标成blocked并广播notice():
     async def go():
         # _execute 的正文来自 streaming（由 ACP 回调写入），不是 prompt 的返回值
         r.streaming["pi"] = (
-            "402 Insufficient Balance (request_id: ff0b28a6-3975-448d-8793-5aa0d32bbf63) "
+            "402 Insufficient Balance (request_id: 00000000-0000-4000-8000-000000000001) "
             "(type=insufficient_balance_error param=invalid_request_error)")
         return await r._execute("pi", "hi")
 
@@ -413,7 +432,7 @@ def test_自由发言默认串行而不是并行():
     `parallel_turns` 只对 round 模式生效——这是一处容易被误改的地方，
     因为看名字像是"全局开关"。
     """
-    src = open("room.py", encoding="utf-8").read()
+    src = (Path(__file__).resolve().parents[1] / "room.py").read_text(encoding="utf-8")
     start = src.index('if self.conv_mode == "free":')
     # 自由分支的边界 = 它之后第一个 round 模式的循环。
     # 不能用 `index("_parallel_round")` 来截断：真有人把它搬进自由分支时，

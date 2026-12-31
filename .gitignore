@@ -13,6 +13,19 @@ state.json
 # config.json 描述的是「这台机器上有哪些 agent、命令怎么写、工作目录在哪」，
 # 每台机器都不一样。只提交示例，使用者复制一份改。
 config.json
+config.json.*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.zip
+node_modules/
+runtime/
+workspace/
+.venv-*/
 
 # ---------------- 日志 ----------------
 *.log
@@ -37,6 +50,7 @@ config.json.pre*
 # 少数长期有用的（_density.mjs / _look.mjs / _shot.mjs / _verify_free_live.py）
 # 应该挪进 scripts/ 再提交，不要靠在这里放行。
 _*.py
+!**/__init__.py
 _*.mjs
 _*.cjs
 _*.jsonl

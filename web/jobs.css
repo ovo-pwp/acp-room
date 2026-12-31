@@ -1,0 +1,223 @@
+/* 同一房间的作业入口、执行状态和分工表。 */
+#job-bar, #job-progress, .job-welcome-actions, .job-head, .job-bottom, .job-label, .job-row-head {
+  display:flex; align-items:center; gap:10px;
+}
+#job-bar[hidden], #job-progress[hidden], #job-dialog [hidden], .job-welcome-actions button[hidden],
+#job-bar button[hidden], body[data-demo] :is(#job-bar, #job-progress) { display:none }
+#job-bar {
+  flex:none; min-height:62px; padding:10px clamp(14px,3vw,46px);
+  background:#101722bf; border-bottom:1px solid var(--line-soft);
+}
+#job-meta { margin-right:auto; min-width:0; display:flex; gap:12px; align-items:center }
+#job-name { max-width:24vw; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#job-count { color:var(--dim); font-size:12px; white-space:nowrap }
+#job-bar button, #job-dialog button { padding:8px 14px; min-height:36px; white-space:nowrap }
+#job-progress {
+  flex:none; overflow-x:auto; padding:8px clamp(14px,3vw,46px);
+  border-bottom:1px solid var(--line-soft);
+}
+#job-progress button { white-space:nowrap; font-size:12px; padding:5px 12px; color:var(--dim) }
+#job-progress .completed { color:var(--ok); border-color:#7ee78744 }
+#job-progress .running { color:var(--accent); border-color:#6ea8fe66 }
+#job-progress .failed, #job-progress .cancelled, #job-dialog .job-bad { color:var(--err) }
+.job-welcome-actions { margin:0 0 16px; flex-wrap:wrap }
+.job-welcome-actions:not(:has(button:not([hidden]))) { display:none }
+#job-dialog {
+  --pad: 24px;
+  width: min(736px, calc(100% - 40px)); max-width: none;
+  max-height: calc(100vh - 40px); max-height: min(820px, 100dvh - 40px);
+  padding: 0; margin: auto; overflow: hidden; overflow-wrap: anywhere;
+  color-scheme: light; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 18px;
+  box-shadow: 0 24px 72px #22245122, 0 4px 12px #2224510d;
+}
+#job-dialog[open] { display: flex; flex-direction: column; }
+#job-dialog::backdrop { background: #24244740; backdrop-filter: blur(4px); }
+#job-dialog button, #job-export {
+  min-height: 38px; padding: 7px 14px; border-radius: 9px; line-height: 1.45;
+  font-weight: 500; font-size: 13px; border: 1px solid var(--line);
+  color: var(--text); background: var(--bg); box-shadow: none;
+}
+#job-dialog button:hover:not(:disabled), #job-export:hover { border-color: #b7b1f6; color: var(--accent); }
+#job-dialog button.primary {
+  padding-inline: 18px; border-color: transparent; color: white; font-weight: 600;
+  background: var(--accent); box-shadow: 0 2px 5px #6355df20;
+}
+#job-dialog button.primary:hover:not(:disabled) { color: white; background: #5446ce; }
+#job-dialog button.primary:disabled { opacity: 1; background: #efedfa; color: #766fa6; box-shadow: none; }
+.job-head, .job-bottom { padding: 15px var(--pad); flex: none; justify-content: space-between; }
+.job-head { border-bottom: 1px solid var(--line-soft); }
+#job-heading {
+  margin: 0; display: flex; align-items: center; gap: 12px;
+  font-size: 18px; line-height: 1.4; font-weight: 650;
+}
+#job-heading::before {
+  content: ""; width: 36px; height: 36px; border-radius: 11px;
+  background: var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236355df' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M8 5H6q-2 0-2 2v12q0 2 2 2h12q2 0 2-2V7q0-2-2-2h-2M9 3h6q1 0 1 1v2q0 1-1 1H9q-1 0-1-1V4q0-1 1-1ZM8.5 14l2.5 2.5 5-5.5'/%3E%3C/svg%3E") center / 21px no-repeat;
+}
+#job-dialog #job-close {
+  width: 36px; min-height: 36px; padding: 0; border: none;
+  background: transparent; font: 24px/1 "Segoe UI", sans-serif; color: var(--dim);
+}
+#job-dialog #job-close:hover { color: var(--text); background: var(--panel2); }
+.job-scroll {
+  padding: 20px var(--pad); scroll-padding: 16px;
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+}
+#job-form > label, .job-label b { font-weight: 600; font-size: 14px; }
+#job-dialog textarea {
+  display: block; color: var(--text); background: var(--bg); font: inherit; line-height: 1.55;
+  border: 1px solid #dce0eb; border-radius: 9px; width: 100%; padding: 9px 12px;
+  margin-top: 7px; min-height: 58px; max-height: 32vh; resize: vertical;
+  field-sizing: content; box-shadow: none;
+}
+#job-dialog #job-title { min-height: 76px; }
+#job-dialog textarea::placeholder { color: #838ca1; }
+#job-dialog textarea:focus {
+  border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px #6355df1a;
+}
+.job-path {
+  display: flex; align-items: baseline; margin: 9px 0 18px;
+  font-size: 12px; gap: 9px; color: var(--dim);
+}
+.job-path span { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.job-path span::before, .job-location::before {
+  content: ""; display: inline-block; width: 16px; height: 16px; background: var(--dim);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 7.5V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1M4 9h16a1.5 1.5 0 0 1 1.5 1.8l-1.4 7.3A2.3 2.3 0 0 1 18 20H6a2.3 2.3 0 0 1-2.2-1.9l-1.3-7.3A1.5 1.5 0 0 1 4 9Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.job-location::before { margin-right: 7px; vertical-align: -3px; }
+.job-path code, .job-location {
+  color: var(--dim); overflow-wrap: anywhere; white-space: pre-wrap;
+  font: 13px/1.5 Consolas, "Cascadia Mono", monospace;
+}
+.job-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#job-dialog .job-mode button {
+  display: block; position: relative; white-space: normal; text-align: left; font-weight: 600; font-size: 14px;
+  line-height: 1.6; border-radius: 12px; padding: 12px 32px 12px 44px;
+}
+.job-mode button::before {
+  content: ""; position: absolute; left: 14px; top: 13px; width: 20px; height: 20px;
+  background: currentColor; mask: var(--symbol) center / contain no-repeat;
+}
+#job-relay { --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4'/%3E%3C/svg%3E"); }
+#job-parallel { --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M4 3v3q0 6 6 6h4M4 12q0 6 6 6h10M17 15l3 3-3 3M4 6h16M17 3l3 3-3 3'/%3E%3C/svg%3E"); }
+.job-mode button::after {
+  content: ""; position: absolute; top: 16px; right: 14px; width: 12px; height: 12px;
+  border: 1px solid #c3c8d8; border-radius: 50%; background: var(--bg);
+}
+.job-mode small { display: block; font-weight: 400; color: var(--dim); font-size: 12px; margin-top: 2px; }
+#job-dialog .job-mode button[aria-pressed="true"] {
+  background: #f6f5ff; border-color: var(--accent); color: var(--accent);
+}
+.job-mode button[aria-pressed="true"]::after {
+  border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 2px var(--bg);
+}
+.job-label { margin: 14px 0 6px; justify-content: space-between; }
+#job-dialog #job-template {
+  display: inline-flex; gap: 6px; align-items: center;
+  border: none; color: var(--accent); padding: 4px 0; font-size: 12px; min-height: 32px;
+}
+#job-template::before, #job-export::before {
+  content: ""; width: 16px; height: 16px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3.5 10A8.5 8.5 0 1 1 5 17M3.5 4.5V10h5.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#job-list { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.job-row { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel2); padding: 9px 12px 12px; }
+.job-row-head label {
+  display: flex; gap: 9px; align-items: center; margin-right: auto; font-size: 13px;
+  font-weight: 600; min-width: 0; overflow-wrap: anywhere; cursor: pointer;
+}
+.job-row-head input { margin: 0; width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+.job-connection {
+  color: var(--warn); font-size: 12px; white-space: nowrap;
+  max-width: 30%; text-overflow: ellipsis; overflow: hidden;
+}
+.job-connection::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+  background: currentColor; border-radius: 50%; vertical-align: 2px;
+}
+.job-connection.ready { color: var(--ok); }
+#job-dialog .job-move {
+  font: 17px/1 "Segoe UI", sans-serif; min-height: 30px; width: 32px;
+  padding: 0; color: var(--dim); border-radius: 7px;
+}
+.job-move + .job-move { margin-left: -5px; }
+.job-row.off { padding-bottom: 9px; background: var(--panel); }
+#job-dialog .job-row.off textarea { display: none; }
+.job-row.off label { color: var(--dim); }
+.job-bottom { border-top: 1px solid var(--line); justify-content: flex-end; background: var(--panel); }
+#job-message { color: var(--dim); font-size: 13px; margin-right: auto; overflow-wrap: anywhere; }
+#job-export {
+  color: var(--accent); white-space: nowrap; display: inline-flex;
+  align-items: center; gap: 6px; cursor: pointer; text-decoration: none;
+}
+#job-export::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M12 3v12M7 10l5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3'/%3E%3C/svg%3E"); }
+#job-output h3 { font-size: 16px; margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-result { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; overflow-wrap: anywhere; }
+.job-result b { color: var(--accent); }
+.job-result p { margin: 6px 0; white-space: pre-wrap; }
+.job-result pre {
+  background: var(--panel2); border-radius: 10px; margin: 10px 0; padding: 14px;
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.job-result small, .job-note { color: var(--dim); font-size: 12px; line-height: 1.6; }
+.job-note { margin: 12px 0 0; }
+@media (max-width:760px) {
+  #job-bar { min-height:52px; padding:8px 10px; gap:6px; flex-wrap:wrap }
+  #job-name { display:none }
+  #job-bar button { padding:6px 9px; font-size:12px }
+  #job-count { font-size:11px }
+  #job-meta { gap:0 }
+  #job-progress { padding:6px 10px; gap:6px }
+  #job-dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); --pad: 16px; border-radius: 15px; }
+  .job-head, .job-bottom, .job-scroll { padding-block: 12px; }
+  .job-bottom { gap: 6px; flex-wrap: wrap; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  #job-message { flex-basis: 100%; }
+  #job-dialog .job-bottom :is(button, a) { padding-inline: 10px; min-height: 40px; }
+  #job-dialog textarea { font-size: 16px; line-height: 1.4; }
+  .job-mode { gap: 8px; }
+  #job-dialog .job-mode button { padding: 10px 24px 10px 34px; font-size: 13px; }
+  .job-mode button::before { left: 10px; top: 12px; width: 17px; height: 17px; }
+  .job-mode button::after { right: 9px; top: 13px; }
+  .job-mode small { margin: 4px -14px 0 -24px; }
+  .job-row { padding: 7px 9px 9px; }
+  .job-row-head { gap: 7px; }
+  #job-dialog .job-move { width: 34px; min-height: 34px; }
+  .job-move + .job-move { margin-left: -2px; }
+}
+
+/* 同一基线对比：只有主动选择隔离时才检查 Git。 */
+.job-mode { grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px }
+#job-dialog .job-mode button { padding:10px 29px 10px 37px; min-width:0; }
+#job-dialog .job-mode button::before { left:11px; width:18px; height:18px; }
+#job-dialog .job-mode button::after { right:10px; top:14px; }
+#job-race { --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M12 7v7M12 14H5v3m7-3h7v3'/%3E%3Ccircle cx='12' cy='5' r='2.6'/%3E%3Ccircle cx='5' cy='19' r='2.6'/%3E%3Ccircle cx='19' cy='19' r='2.6'/%3E%3C/svg%3E"); }
+#job-dialog #job-template[hidden]{display:none}
+.job-feedback{white-space:pre-wrap;overflow-wrap:anywhere}
+#job-isolation{background:#f5f5fb;border-radius:10px;margin:12px 0 4px;padding:11px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+#job-isolation label {display:flex;align-items:center;font-weight:600;gap:7px}
+#job-isolation input{margin:0;width:15px;height:15px}
+#job-dialog #job-refresh{margin-left:auto;border:0;min-height:26px;padding:0 5px;background:none;color:var(--accent)}
+#job-repo{width:100%;margin:0;line-height:1.6;font-size:12px;color:#59617c;overflow-wrap:anywhere}
+#job-dialog .job-result .job-location{display:block;margin:7px 0}
+#job-dialog .open-changes{color:var(--accent);background:#f6f5ff;min-height:30px;margin:3px 0}
+#job-fleet .ui-icon{color:var(--accent)}
+@media(max-width:1100px){
+  main #job-bar{gap:6px;min-height:62px;flex-wrap:wrap}
+  main #job-bar button{padding:7px 9px}
+  main #job-bar .room-path{display:none}
+}
+@media(max-width:680px){
+  #job-dialog .job-mode {grid-template-columns:1fr;gap:6px}
+  #job-dialog .job-mode button{padding:10px 30px 10px 35px;font-size:13px}
+  #job-dialog .job-mode small{display:inline;margin:0 0 0 8px;font-size:11px}
+  main #job-bar .ui-icon{display:none}
+  main #job-bar #job-count{font-size:11px}
+  main #job-bar:has(#job-detail:not([hidden])) #job-meta{display:none}
+  main #job-bar button {padding:6px 8px;font-size:12px;flex:1}
+}
+@media(max-width:375px) {
+  main #job-bar #job-meta{display:none}
+  main #job-bar button{padding:6px 4px}
+  #job-dialog .job-mode small{display:block;margin:3px 0 0}
+}

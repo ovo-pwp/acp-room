@@ -1,36 +1,8 @@
-/* P12 讨论模式成为默认路径 —— 让 P2 讨论引擎真正被用上
- *
- * 为什么：
- *   P2 讨论引擎（五阶段 + 收敛判据）写完了、也实测能产出真价值——两个 agent 互相改判，
- *   最后收敛出「瓶颈是写入-核验缺强制执行点」的共识（见 0012/log.jsonl）。
- *   **但它从来没被日常用过**：/api/discuss 只有人用 curl 调过，界面上的讨论面板
- *   也没人点。房间默认还是"发一句、四个 agent 轮流接话"，这是最没价值的模式。
- *
- * 做什么（不碰 app.js）：
- *   在输入框下面加一个**模式开关**：说话 / 讨论。
- *     - 说话（默认）：老行为，走 /api/say（或 P11 的 @ 指定）
- *     - 讨论：走 /api/discuss，五阶段协议 + 收敛判据，自动跑完
- *   讨论模式下 "轮数" 输入框的含义变成"交锋轮上限"，并且多一个"讨论法"下拉。
- *
- * 与 P11 的关系：
- *   P11 拦截 #send 的 click（捕获阶段）处理 @ 指定。
- *   这个文件也拦同一个 click，但**顺序在后**：注册晚，先被调用的是 P11。
- *   为避免两个都发，这里用一个共享标志：P11 发过就跳过。
- *   实际做法：检查 window.__p11Handled（P11 发送时设置）。
- *   如果 P11 不在场（没加载），讨论模式自己处理。
- *
- *   @ 与讨论可以共存：讨论模式下 @ 只让被点名的人参与讨论。
- */
-
+// 讨论模式使用同一发送按钮和输入框，捕获 click 后只提交一次议题。
 (function () {
   'use strict';
 
   var MODE_KEY = 'acp-room-mode';
-
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"]/g,
-      function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
-  }
 
   var mode = 'chat';
   var saved = null;
@@ -69,8 +41,8 @@
     bar.innerHTML =
       '<span>模式</span>' +
       '<span class="p12-seg">' +
-      '  <button id="p12-chat">说话</button>' +
-      '  <button id="p12-disc">讨论</button>' +
+      '  <button id="p12-chat"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M20.8 10.8c0 4.7-3.9 8.5-8.8 8.5a10 10 0 0 1-4.3-1L3 20l1.3-4.6A8.4 8.4 0 0 1 3.2 11c0-4.7 4-8.5 8.8-8.5s8.8 3.7 8.8 8.3Z"/></svg>聊天</button>' +
+      '  <button id="p12-disc"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" aria-hidden="true"><path d="M4 20a6.4 6.4 0 0 1 12.8 0M14 7.5a3.7 3.7 0 1 1-7.4 0 3.7 3.7 0 1 1 7.4 0 M17 4a4 4 0 0 1 0 7.5M18 14a6 6 0 0 1 3 5"/></svg>讨论</button>' +
       '</span>' +
       '<span id="p12-disc-opts" style="display:none;gap:8px;align-items:center">' +
       '  <label>讨论法 <select id="p12-method">' +
@@ -83,7 +55,9 @@
       '<span class="p12-hint" id="p12-hint"></span>';
 
     var anchor = footer.querySelector('.bar');
-    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+    var slot = document.getElementById('mode-slot');
+    if (slot) slot.appendChild(bar);
+    else if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor.nextSibling);
     else footer.appendChild(bar);
 
     document.getElementById('p12-chat').onclick = function () { setMode('chat'); };
@@ -103,14 +77,14 @@
     var hint = document.getElementById('p12-hint');
     if (hint) {
       hint.innerHTML = mode === 'discuss'
-        ? '讨论会跑完 <b>五阶段</b>（作答→挑错→交锋→表态→汇总），自动判收敛'
+        ? '分阶段讨论，观点收敛时可提前结束'
         : '说话：agents 依次接话（可用 <b>@名字</b> 只叫一个）';
     }
     var ta = document.getElementById('input');
     if (ta) {
       ta.placeholder = mode === 'discuss'
-        ? '写议题，回车开一场讨论。例如：这个平台该不该做多房间？'
-        : '说点什么，回车发送（Shift+回车换行）。发完 agents 会依次接话。';
+        ? '输入议题，回车开始讨论'
+        : '输入消息，或用 @ 点名成员…';
     }
   }
 
@@ -124,54 +98,54 @@
 
   var busy = false;
 
-  function speakersFor(text) {
-    // 讨论模式下也支持 @：只在被点名的人里讨论
-    var P = window.P11;
-    if (P && typeof P.parse === 'function') {
-      var r = P.parse(text);
-      if (r && r.speakers && r.speakers.length) return r.speakers;
-    }
-    return null;
-  }
-
-  function onSendClickCaptured(ev) {
-    if (mode !== 'discuss') return;              // 说话模式交给 app.js / P11
-    var input = document.getElementById('input');
-    var text = input ? input.value.trim() : '';
-    if (!text) return;
-
+  async function onSendClickCaptured(ev) {
+    // 当前请求尚未确认时切换模式，也不能把同一份草稿重复发出去。
+    const sending = busy || window.P2?.isSending?.() || window.P14Media?.isSending();
+    if (!sending && mode !== 'discuss') return;
     ev.stopImmediatePropagation();
     ev.preventDefault();
-    if (busy) return;
-    busy = true;
+    if (sending) return;
 
-    var methodEl = document.getElementById('p12-method');
-    var roundsEl = document.getElementById('p12-rounds');
-    var body = {
-      topic: text,
-      method: methodEl ? methodEl.value : 'standard',
-      max_rounds: roundsEl ? (+roundsEl.value || 3) : 3,
+    const st = document.getElementById('status');
+    if (window.P14Media?.hasAttachments()) {
+      if (st) {
+        st.textContent = '讨论模式不支持图片。请切换到说话模式或移除图片。';
+        st.style.color = 'var(--warn)';
+      }
+      return;
+    }
+    const input = document.getElementById('input');
+    const draft = input?.value || '';
+    const topic = draft.trim();
+    if (!topic) return;
+
+    const body = {
+      topic,
+      channel_id: window.roomChannelId?.(),
+      method: document.getElementById('p12-method')?.value || 'standard',
+      max_rounds: Number(document.getElementById('p12-rounds')?.value) || 3,
       max_tokens: 200000
     };
-    var sp = speakersFor(text);
-    if (sp) body.speakers = sp;
+    const speakers = window.P11?.parse(topic).speakers;
+    if (speakers) body.speakers = speakers;
 
-    var st = document.getElementById('status');
+    busy = true;
     if (st) { st.textContent = '讨论发起中…'; st.style.color = 'var(--warn)'; }
-
-    fetch('/api/discuss', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d.ok) throw new Error(d.error || '发起失败');
-      if (input) { input.value = ''; input.style.height = 'auto'; }
-      if (st) { st.textContent = '讨论进行中：' + (d.method || 'standard'); }
-    }).catch(function (e) {
+    try {
+      const res = await fetch('/api/discuss', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || (res.ok ? '未启动讨论' : 'HTTP ' + res.status));
+      if (input.value === draft) { input.value = ''; input.style.height = 'auto'; }
+      if (st) { st.textContent = '讨论进行中：' + (data.method || body.method); st.style.color = ''; }
+    } catch (e) {
       if (st) { st.textContent = '讨论发起失败：' + e.message; st.style.color = 'var(--err)'; }
-    }).then(function () {
+    } finally {
       busy = false;
-    });
+    }
   }
 
   /* ---------- 启动 ---------- */
@@ -180,11 +154,10 @@
     injectStyle();
     if (!buildBar()) { setTimeout(boot, 400); return; }   // footer 可能还没渲染
     var btn = document.getElementById('send');
-    // 捕获阶段、注册在 P11 之后 → 说话模式让给 P11，讨论模式自己接管
     if (btn) btn.addEventListener('click', onSendClickCaptured, true);
   }
 
-  window.P12 = { setMode: setMode, mode: function () { return mode; } };
+  window.P12 = { isSending: () => busy, setMode: setMode, mode: function () { return mode; } };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);

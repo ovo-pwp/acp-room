@@ -18,8 +18,15 @@
 
   var API = '/api/health';
   var POLL = 5000;
-  var collapsed = false;
-  try { collapsed = localStorage.getItem('acp-health-collapsed') === '1'; } catch (e) {}
+  // 默认收起。这块面板宽 360px，展开时正文要给它让位：实测 1384px 视口下
+  // 聊天行宽从 896px 掉到 594px，而它是「出问题才看一眼」的信息，不该天天占版面。
+  //
+  // 键名换成了 v2：老键 `acp-health-collapsed` 会被启动时的 setCollapsed 顺手写一遍，
+  // 于是「从没点过的人」也留着一个值，默认改动对他们永远不生效。
+  // 新键只有真人点过才写，'1' 才是「我要展开」。
+  var OPEN_KEY = 'acp-health-open-v2';
+  var collapsed = true;
+  try { collapsed = localStorage.getItem(OPEN_KEY) !== '1'; } catch (e) {}
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g,
@@ -101,15 +108,19 @@
     return true;
   }
 
-  function setCollapsed(v) {
+  function setCollapsed(v, persist) {
     collapsed = v;
-    try { localStorage.setItem('acp-health-collapsed', v ? '1' : '0'); } catch (e) {}
+    // 启动时那一次不算「人的选择」，别写存储（persist=false）。
+    if (persist !== false) {
+      try { localStorage.setItem(OPEN_KEY, v ? '0' : '1'); } catch (e) {}
+    }
     var p = document.getElementById('p13-panel');
     var t = document.getElementById('p13-tab');
     if (p) p.className = v ? 'p13-hide' : '';
     if (t) t.className = v ? 'show' : '';
     // 让正文给这块 360px 的面板让位（见 style.css 的 rail 规则），否则聊天文字被压在底下
     if (document.body) document.body.classList.toggle('p13-rail-open', !v);
+    if (!v && persist !== false) refresh.ifVisible();
   }
 
   function render(d) {
@@ -199,22 +210,20 @@
     if (body) body.innerHTML = '<div class="p13-ph">' + esc(msg) + '</div>';
   }
 
-  function refresh() {
-    fetch(API).then(function (r) {
+  var refresh = window.panelPoll({ every: POLL, visible: () => !collapsed }, function (signal) {
+    return fetch(API, { cache: 'no-store', signal }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(render).catch(function (e) {
       placeholder('健康接口不可用：' + e.message +
         '\n（后端未重启，或 /api/health 未实现）\n页面其余功能不受影响。');
     });
-  }
+  });
 
   function boot() {
     injectStyle();
     if (!build()) return;
-    setCollapsed(collapsed);
-    refresh();
-    setInterval(refresh, POLL);
+    setCollapsed(collapsed, false);   // 启动那一次不落盘，否则默认改动对老用户永远不生效
   }
 
   window.P13 = { refresh: refresh, setCollapsed: setCollapsed };

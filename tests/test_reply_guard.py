@@ -17,13 +17,13 @@ from core.reply_guard import check
 
 @pytest.mark.parametrize("text,kind", [
     # 实测 seq 78/81/87：omp 余额不足
-    ("402 Insufficient Balance (request_id: ff0b28a6-3975-448d-8793-5aa0d32bbf63) "
+    ("402 Insufficient Balance (request_id: 00000000-0000-4000-8000-000000000001) "
      "(type=insufficient_balance_error param=invalid_request_error)", "gateway_error"),
     # 实测 seq 79/83：codex 认证失败
     ('⚠ ACP 错误：{"code": -32000, "message": "Authentication required"}', "gateway_error"),
     # 实测 seq 99：omp 的 key 失效
-    ("401 Authentication Fails, Your api key: ****6ad2 is invalid "
-     "(request_id: 7abda0ea-bca5-4f83-bc3f-77e", "gateway_error"),
+    ("401 Authentication Fails, Your api key: ****0000 is invalid "
+     "(request_id: 00000000-0000-4000-8000-000", "gateway_error"),
     # Agent2API 网关的 JSON 错误
     ('{"error":{"code":"model_not_found","message":"模型不存在: agent2api/GLM-5.3-Flash"}}',
      "gateway_error"),

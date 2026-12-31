@@ -111,8 +111,14 @@
   function observe() {
     const log = document.getElementById('log');
     if (!log) { setTimeout(observe, 300); return; }
-    new MutationObserver(() => schedule())
-      .observe(log, { childList: true, subtree: true, characterData: true, attributes: true });
+    // 只追踪 app.js 新增或修改的工具。正文、计时器和 renderCard 自己的
+    // innerHTML 都在 #log 内，监听它们会让卡片每 60ms 重画自己一次。
+    new MutationObserver(records => {
+      if (records.some(({ target, addedNodes }) =>
+        target.matches('span.tool') ||
+        (target.matches('.tools') && [...addedNodes].some(n => n.matches?.('span.tool')))
+      )) schedule();
+    }).observe(log, { childList: true, subtree: true, attributeFilter: ['class', 'data-title'] });
     sweep();
   }
 
