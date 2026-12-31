@@ -21,9 +21,9 @@ jobs:
         python: ["3.10", "3.12"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -34,7 +34,7 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run tests
-        # 测试不需要任何 ACP 进程——逻辑都在 core/ 里，这正是分层的意义
+        # 集成测试使用本地模拟客户端，无需模型账号。
         run: python -m pytest -q
 
       - name: Verify offline demo
@@ -49,8 +49,8 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: node --test tests/web_*.test.cjs
